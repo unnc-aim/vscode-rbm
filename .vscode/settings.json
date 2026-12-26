@@ -1,0 +1,42 @@
+{
+  // Prettier formats; ESLint reads the flat config.
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "editor.formatOnSave": true,
+  "eslint.useFlatConfig": true,
+  // `btnfre` is the run of escape letters in a character class of the grammar,
+  // and `keypath` a scope name of TextMate. Most of the lowercase ones are
+  // names in the `.gitignore` of node, which lists every tool around.
+  "cSpell.words": [
+    "Anson",
+    "askpass",
+    "btnfre",
+    "colcon",
+    "cyclonedds",
+    "dbaeumer",
+    "debugadapter",
+    "debugprotocol",
+    "dotenv",
+    "esbenp",
+    "esbuild",
+    "eslintcache",
+    "evenodd",
+    "jscoverage",
+    "jspm",
+    "keypath",
+    "linecap",
+    "linejoin",
+    "MEMLOCK",
+    "nuxt",
+    "pids",
+    "rcutils",
+    "RTPRIO",
+    "RTTIME",
+    "stylelintcache",
+    "sveltekit",
+    "unnc",
+    "vite",
+    "vitepress",
+    "vuepress",
+    "wscript"
+  ]
+}

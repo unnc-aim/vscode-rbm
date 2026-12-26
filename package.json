@@ -1,0 +1,662 @@
+{
+  "name": "vscode-rbm",
+  "displayName": "vscode-rbm",
+  "description": "RBM Config files and ROS Boot Manager services, in VS Code and over Remote-SSH",
+  "version": "0.1.0",
+  "publisher": "unnc-aim",
+  "license": "Apache-2.0",
+  "icon": "assets/icons/rbm.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/unnc-aim/vscode-rbm.git"
+  },
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "ros",
+    "ros2",
+    "systemd",
+    "rbm",
+    "toml"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "rbm.toml files are edited, completed and formatted in an untrusted workspace; no rbm command runs there, as it would start system services."
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "rbm",
+        "aliases": [
+          "RBM Config"
+        ],
+        "filenames": [
+          "rbm.toml"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./assets/icons/rbm-file-light.svg",
+          "dark": "./assets/icons/rbm-file-dark.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "rbm",
+        "scopeName": "source.rbm",
+        "path": "./syntaxes/rbm.tmLanguage.json"
+      }
+    ],
+    "configurationDefaults": {
+      "[rbm]": {
+        "editor.defaultFormatter": "unnc-aim.vscode-rbm",
+        "editor.wordWrap": "off"
+      }
+    },
+    "configuration": {
+      "title": "RBM",
+      "properties": {
+        "rbm.binaryPath": {
+          "type": "string",
+          "scope": "machine-overridable",
+          "default": "rbm",
+          "markdownDescription": "The `rbm` executable. A bare name is looked up in the PATH of the extension host, then in `/usr/local/bin` and `~/.local/bin`; over Remote-SSH this is all on the server."
+        },
+        "rbm.statusBar.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show in the status bar how many services of the workspace are running."
+        },
+        "rbm.refreshIntervalSeconds": {
+          "type": "number",
+          "default": 5,
+          "minimum": 0,
+          "maximum": 3600,
+          "description": "How often the services are asked what they are doing while the RBM Services view is shown; while only the status bar counts them, every 30 seconds at the most. 0 asks only when a file changes or a command ran."
+        },
+        "rbm.codeLens.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the buttons above services and settings in rbm.toml: start, stop, restart and logs; add an environment variable or a service; apply, update, build and status."
+        },
+        "rbm.format.align": {
+          "type": "boolean",
+          "default": true,
+          "description": "When formatting, line up the `=` of adjacent settings in one column."
+        },
+        "rbm.format.alignComments": {
+          "type": "boolean",
+          "default": true,
+          "description": "When formatting, line up the comments at the end of adjacent settings in one column too."
+        },
+        "rbm.saveBeforeRun": {
+          "type": "boolean",
+          "default": true,
+          "description": "Save an edited rbm.toml before a command started from it runs."
+        },
+        "rbm.password.cacheMinutes": {
+          "type": "number",
+          "default": 5,
+          "minimum": 0,
+          "maximum": 60,
+          "description": "How long a sudo password typed for rbm stays in the memory of this window for the next command that needs root. It is never written to a file that outlives that command. 0 asks every time."
+        },
+        "rbm.logs.lines": {
+          "type": "number",
+          "default": 100,
+          "minimum": 0,
+          "description": "How many lines of the past a service's logs start with."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "rbm.service.start",
+        "title": "Start Service",
+        "icon": "$(debug-start)"
+      },
+      {
+        "command": "rbm.service.stop",
+        "title": "Stop Service",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "rbm.service.restart",
+        "title": "Restart Service",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "rbm.service.logs",
+        "title": "Show Service Logs",
+        "icon": "$(output)"
+      },
+      {
+        "command": "rbm.service.enable",
+        "title": "Enable Service on Boot",
+        "icon": "$(check)"
+      },
+      {
+        "command": "rbm.service.disable",
+        "title": "Disable Service on Boot",
+        "icon": "$(circle-slash)"
+      },
+      {
+        "command": "rbm.services.apply",
+        "title": "Apply: Write Units, Start, Enable",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "rbm.services.update",
+        "title": "Update: Stop, Drop What Is Gone, Start",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "rbm.services.writeUnits",
+        "title": "Write Unit Files (rbm install)",
+        "icon": "$(file-code)"
+      },
+      {
+        "command": "rbm.services.uninstall",
+        "title": "Uninstall Services",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "rbm.services.build",
+        "title": "Build with colcon",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "rbm.services.prune",
+        "title": "Prune the Units Whose rbm.toml Is Gone",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "rbm.init",
+        "title": "Create rbm.toml (rbm init)",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "rbm.add",
+        "title": "Add Service from a Package…",
+        "icon": "$(add)"
+      },
+      {
+        "command": "rbm.environment.add",
+        "title": "Add Environment Variable",
+        "icon": "$(add)"
+      },
+      {
+        "command": "rbm.submodule.add",
+        "title": "Register Submodule…",
+        "icon": "$(fold-up)"
+      },
+      {
+        "command": "rbm.submodule.remove",
+        "title": "Unregister Submodule…",
+        "icon": "$(fold-down)"
+      },
+      {
+        "command": "rbm.submodule.registerHere",
+        "title": "Register in the Workspace Above",
+        "icon": "$(fold-up)"
+      },
+      {
+        "command": "rbm.submodule.unregisterHere",
+        "title": "Unregister from the Workspace Above",
+        "icon": "$(fold-down)"
+      },
+      {
+        "command": "rbm.set",
+        "title": "Set ROS DDS Variables (rbm set)",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "rbm.install",
+        "title": "Install the rbm CLI on This Machine",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "rbm.refresh",
+        "title": "Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "rbm.openConfig",
+        "title": "Open rbm.toml",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "rbm.showOutput",
+        "title": "Show Output",
+        "icon": "$(output)"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "rbm.refresh",
+          "when": "rbm.workspace"
+        },
+        {
+          "command": "rbm.openConfig",
+          "when": "rbm.workspace"
+        },
+        {
+          "command": "rbm.service.start",
+          "when": "rbm.services"
+        },
+        {
+          "command": "rbm.service.stop",
+          "when": "rbm.services"
+        },
+        {
+          "command": "rbm.service.restart",
+          "when": "rbm.services"
+        },
+        {
+          "command": "rbm.service.logs",
+          "when": "rbm.services"
+        },
+        {
+          "command": "rbm.service.enable",
+          "when": "rbm.services"
+        },
+        {
+          "command": "rbm.service.disable",
+          "when": "rbm.services"
+        },
+        {
+          "command": "rbm.services.apply",
+          "when": "rbm.workspace"
+        },
+        {
+          "command": "rbm.services.update",
+          "when": "rbm.workspace"
+        },
+        {
+          "command": "rbm.services.writeUnits",
+          "when": "rbm.workspace"
+        },
+        {
+          "command": "rbm.services.uninstall",
+          "when": "rbm.workspace"
+        },
+        {
+          "command": "rbm.services.build",
+          "when": "rbm.workspace"
+        },
+        {
+          "command": "rbm.services.prune",
+          "when": "rbm.workspace"
+        },
+        {
+          "command": "rbm.add",
+          "when": "rbm.installed"
+        },
+        {
+          "command": "rbm.environment.add",
+          "when": "false"
+        },
+        {
+          "command": "rbm.submodule.add",
+          "when": "rbm.workspace"
+        },
+        {
+          "command": "rbm.submodule.remove",
+          "when": "rbm.submodules"
+        },
+        {
+          "command": "rbm.submodule.registerHere",
+          "when": "false"
+        },
+        {
+          "command": "rbm.submodule.unregisterHere",
+          "when": "false"
+        },
+        {
+          "command": "rbm.set",
+          "when": "rbm.installed"
+        },
+        {
+          "command": "rbm.install",
+          "when": "!rbm.installed"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "rbm.services.apply",
+          "when": "editorLangId == rbm && rbm.installed",
+          "group": "rbm@1"
+        },
+        {
+          "command": "rbm.services.update",
+          "when": "editorLangId == rbm && rbm.installed",
+          "group": "rbm@2"
+        },
+        {
+          "command": "rbm.add",
+          "when": "editorLangId == rbm && rbm.installed",
+          "group": "rbm@3"
+        },
+        {
+          "command": "rbm.environment.add",
+          "when": "editorLangId == rbm",
+          "group": "rbm@4"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "rbm.services.apply",
+          "when": "view == rbm.services",
+          "group": "navigation@1"
+        },
+        {
+          "command": "rbm.add",
+          "when": "view == rbm.services && rbm.installed",
+          "group": "navigation@2"
+        },
+        {
+          "command": "rbm.init",
+          "when": "view == rbm.services && rbm.installed",
+          "group": "navigation@3"
+        },
+        {
+          "command": "rbm.refresh",
+          "when": "view == rbm.services",
+          "group": "navigation@9"
+        },
+        {
+          "command": "rbm.services.update",
+          "when": "view == rbm.services",
+          "group": "1_run@1"
+        },
+        {
+          "command": "rbm.services.build",
+          "when": "view == rbm.services",
+          "group": "1_run@2"
+        },
+        {
+          "command": "rbm.services.writeUnits",
+          "when": "view == rbm.services",
+          "group": "1_run@3"
+        },
+        {
+          "command": "rbm.services.uninstall",
+          "when": "view == rbm.services",
+          "group": "1_run@4"
+        },
+        {
+          "command": "rbm.services.prune",
+          "when": "view == rbm.services",
+          "group": "1_run@5"
+        },
+        {
+          "command": "rbm.submodule.add",
+          "when": "view == rbm.services",
+          "group": "2_manage@1"
+        },
+        {
+          "command": "rbm.submodule.remove",
+          "when": "view == rbm.services",
+          "group": "2_manage@2"
+        },
+        {
+          "command": "rbm.openConfig",
+          "when": "view == rbm.services",
+          "group": "2_manage@3"
+        },
+        {
+          "command": "rbm.install",
+          "when": "view == rbm.services && !rbm.installed",
+          "group": "navigation@1"
+        },
+        {
+          "command": "rbm.showOutput",
+          "when": "view == rbm.services",
+          "group": "3_view@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "rbm.service.start",
+          "when": "view == rbm.services && viewItem =~ /service/ && viewItem =~ /(stopped|failed)/",
+          "group": "inline@1"
+        },
+        {
+          "command": "rbm.service.stop",
+          "when": "view == rbm.services && viewItem =~ /service/ && viewItem =~ /running/",
+          "group": "inline@2"
+        },
+        {
+          "command": "rbm.service.restart",
+          "when": "view == rbm.services && viewItem =~ /service/",
+          "group": "inline@3"
+        },
+        {
+          "command": "rbm.service.logs",
+          "when": "view == rbm.services && viewItem =~ /service/",
+          "group": "inline@4"
+        },
+        {
+          "command": "rbm.service.start",
+          "when": "view == rbm.services && viewItem =~ /service/",
+          "group": "1_service@1"
+        },
+        {
+          "command": "rbm.service.stop",
+          "when": "view == rbm.services && viewItem =~ /service/",
+          "group": "1_service@2"
+        },
+        {
+          "command": "rbm.service.restart",
+          "when": "view == rbm.services && viewItem =~ /service/",
+          "group": "1_service@3"
+        },
+        {
+          "command": "rbm.service.logs",
+          "when": "view == rbm.services && viewItem =~ /service/",
+          "group": "1_service@4"
+        },
+        {
+          "command": "rbm.service.enable",
+          "when": "view == rbm.services && viewItem =~ /service/",
+          "group": "1_service@5"
+        },
+        {
+          "command": "rbm.service.disable",
+          "when": "view == rbm.services && viewItem =~ /service/",
+          "group": "1_service@6"
+        },
+        {
+          "command": "rbm.services.apply",
+          "when": "view == rbm.services && viewItem =~ /workspace/",
+          "group": "2_workspace@1"
+        },
+        {
+          "command": "rbm.services.update",
+          "when": "view == rbm.services && viewItem =~ /workspace/",
+          "group": "2_workspace@2"
+        },
+        {
+          "command": "rbm.services.build",
+          "when": "view == rbm.services && viewItem =~ /workspace/",
+          "group": "2_workspace@3"
+        },
+        {
+          "command": "rbm.submodule.registerHere",
+          "when": "view == rbm.services && viewItem =~ /unregistered/",
+          "group": "2_manage@1"
+        },
+        {
+          "command": "rbm.submodule.unregisterHere",
+          "when": "view == rbm.services && viewItem =~ /child/",
+          "group": "2_manage@1"
+        },
+        {
+          "command": "rbm.openConfig",
+          "when": "view == rbm.services && viewItem =~ /workspace/",
+          "group": "9_open@1"
+        }
+      ]
+    },
+    "views": {
+      "debug": [
+        {
+          "id": "rbm.services",
+          "name": "RBM Services",
+          "icon": "$(rocket)",
+          "contextualTitle": "RBM",
+          "visibility": "collapsed"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "rbm.services",
+        "contents": "rbm is not installed on this machine. The extension runs the rbm CLI; it does not ship it.\n[Install rbm](command:rbm.install)",
+        "when": "rbm.checked && !rbm.installed"
+      },
+      {
+        "view": "rbm.services",
+        "contents": "No rbm.toml was found in this workspace or in any directory above it.\n[Create one with rbm init](command:rbm.init)",
+        "when": "rbm.checked && rbm.installed && !rbm.workspace"
+      },
+      {
+        "view": "rbm.services",
+        "contents": "This workspace declares no service yet.\n[Add a service](command:rbm.add)",
+        "when": "rbm.workspace && !rbm.services"
+      },
+      {
+        "view": "rbm.services",
+        "contents": "Open a folder that holds a ROS workspace to see its services.",
+        "when": "!workspaceFolderCount"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "rbm",
+        "label": "RBM Service",
+        "languages": [],
+        "configurationSnippets": [
+          {
+            "label": "RBM: Start a service",
+            "description": "Start a service of the workspace and follow its logs",
+            "body": {
+              "type": "rbm",
+              "request": "launch",
+              "name": "RBM: Start ${1:service}",
+              "service": "^\"${1:service}\""
+            }
+          },
+          {
+            "label": "RBM: Stop a service",
+            "description": "Stop a service of the workspace; the session ends at once",
+            "body": {
+              "type": "rbm",
+              "request": "launch",
+              "name": "RBM: Stop ${1:service}",
+              "service": "^\"${1:service}\"",
+              "action": "stop"
+            }
+          },
+          {
+            "label": "RBM: Start or stop a service, picked on start",
+            "description": "A service to pick from the RBM Services view each time it runs",
+            "body": {
+              "type": "rbm",
+              "request": "launch",
+              "name": "RBM: Pick a service"
+            }
+          }
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "service": {
+                "type": "string",
+                "markdownDescription": "The service, as `rbm start` takes it: the name with or without `.service`; `--all` for every service, those that start only when named included. Left out, one is picked when the session starts."
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "start",
+                  "stop",
+                  "restart"
+                ],
+                "default": "start",
+                "description": "What the session does when it starts."
+              },
+              "directory": {
+                "type": "string",
+                "description": "The directory rbm runs in: the workspace the service is declared in, by default.",
+                "markdownDescription": "Where rbm runs. By default the workspace of the service as the RBM Services view reads it, else the folder of this launch.json."
+              },
+              "config": {
+                "type": "string",
+                "description": "The rbm.toml to act on. The nearest one by default."
+              },
+              "stopOnDisconnect": {
+                "type": "boolean",
+                "default": true,
+                "description": "Stop the service when the session ends."
+              },
+              "followLogs": {
+                "type": "boolean",
+                "default": true,
+                "description": "Stream the journal of the service into the Debug Console."
+              },
+              "lines": {
+                "type": "number",
+                "default": 100,
+                "description": "How many lines of the past the journal starts with. The setting `rbm.logs.lines` by default."
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "pnpm run build",
+    "build": "node esbuild.mjs --production",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"src/test/unit/*.test.ts\"",
+    "harness": "node test/harness.mjs",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.0.0",
+    "@types/vscode": "1.100.0",
+    "@vscode/debugadapter": "1.68.0",
+    "@vscode/debugprotocol": "1.68.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "jiti": "^2.7.0",
+    "prettier": "^3.10.3",
+    "toml-eslint-parser": "^1.0.3",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.77.0"
+  },
+  "packageManager": "pnpm@11.24.0"
+}

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x1="513" y1="113" x2="513" y2="913" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2c2c2c"/>
+      <stop offset="1" stop-color="#262626"/>
+    </linearGradient>
+    <filter id="shadow" x="98" y="104" width="830" height="830" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+    <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+    <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+    <feMorphology radius="3" operator="dilate" in="SourceAlpha" result="effect1_dropShadow_0_520"/>
+    <feOffset dy="6"/>
+    <feGaussianBlur stdDeviation="6"/>
+    <feComposite in2="hardAlpha" operator="out"/>
+    <feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.25 0"/>
+    <feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_0_520"/>
+    <feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_0_520" result="shape"/>
+    </filter>
+  </defs>
+  <g transform="translate(-1 -1)">
+    <path d="M113 401C113 300.191 113 249.786 132.619 211.282C149.876 177.413 177.413 149.876 211.282 132.619C249.786 113 300.191 113 401 113H625C725.809 113 776.214 113 814.718 132.619C848.587 149.876 876.124 177.413 893.381 211.282C913 249.786 913 300.191 913 401V625C913 725.809 913 776.214 893.381 814.718C876.124 848.587 848.587 876.124 814.718 893.381C776.214 913 725.809 913 625 913H401C300.191 913 249.786 913 211.282 893.381C177.413 876.124 149.876 848.587 132.619 814.718C113 776.214 113 725.809 113 625V401Z" fill="url(#tile)" filter="url(#shadow)"/>
+  </g>
+  <path fill="#d34516" fill-rule="evenodd" d="M788.9 443.0L838.1 457.4A330.6 330.6 0 0 1 838.1 566.6L788.9 581.0A285.4 285.4 0 0 1 756.6 659.0L781.2 704.0A330.6 330.6 0 0 1 704.0 781.2L659.0 756.6A285.4 285.4 0 0 1 581.0 788.9L566.6 838.1A330.6 330.6 0 0 1 457.4 838.1L443.0 788.9A285.4 285.4 0 0 1 365.0 756.6L320.0 781.2A330.6 330.6 0 0 1 242.8 704.0L267.4 659.0A285.4 285.4 0 0 1 235.1 581.0L185.9 566.6A330.6 330.6 0 0 1 185.9 457.4L235.1 443.0A285.4 285.4 0 0 1 267.4 365.0L242.8 320.0A330.6 330.6 0 0 1 320.0 242.8L365.0 267.4A285.4 285.4 0 0 1 443.0 235.1L457.4 185.9A330.6 330.6 0 0 1 566.6 185.9L581.0 235.1A285.4 285.4 0 0 1 659.0 267.4L704.0 242.8A330.6 330.6 0 0 1 781.2 320.0L756.6 365.0A285.4 285.4 0 0 1 788.9 443.0ZM711.6 512.0A199.6 199.6 0 1 0 312.4 512.0A199.6 199.6 0 1 0 711.6 512.0Z"/>
+  <path fill="#f6f6f6" d="M494.9 512V448H430.9V512ZM382.9 624V400H542.9V560H494.9V576H542.9V624H446.9V560H430.9V624ZM618.6 482.1V459.7H581.3V482.1ZM596.2 437.3V422.4H581.3V437.3ZM558.9 504.5V400H618.6V437.3H641V504.5ZM558.9 624V519.5H641V624H618.6V541.9H611.2V579.2H588.8V541.9H581.3V624Z"/>
+</svg>

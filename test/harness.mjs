@@ -1,0 +1,1850 @@
+/**
+ * Runs the bundle of the extension against a stand-in for the `vscode` module
+ * and a stand-in for rbm (`rbm-fake.sh` beside it): what VS Code alone can
+ * exercise — the registration, the providers on a document, the commands, the
+ * view, a debug session — goes through here without touching a service. The
+ * workspaces and the calls of one run are written in a directory of the
+ * system's own, removed at the end (kept with RBM_HARNESS_KEEP, to look into).
+ * No rbm runs but the stand-in, and nothing is fetched.
+ *
+ *   pnpm run build && pnpm run harness
+ */
+import * as fs from "node:fs";
+import { createRequire } from "node:module";
+import Module from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { PassThrough } from "node:stream";
+import { fileURLToPath } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, "..");
+const ROOT = fs.mkdtempSync(path.join(tmpdir(), "rbm-harness-"));
+if (!process.env.RBM_HARNESS_KEEP)
+  process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
+const LOG = `${ROOT}/calls.log`;
+const manifest = JSON.parse(fs.readFileSync(`${REPO}/package.json`, "utf8"));
+
+// --- the workspaces of the window, written anew
+fs.rmSync(`${ROOT}/ws`, { recursive: true, force: true });
+fs.rmSync(`${ROOT}/ws2`, { recursive: true, force: true });
+fs.mkdirSync(`${ROOT}/ws/src/a`, { recursive: true });
+fs.mkdirSync(`${ROOT}/ws/src/b`, { recursive: true });
+fs.mkdirSync(`${ROOT}/ws2`, { recursive: true });
+fs.writeFileSync(
+  `${ROOT}/ws/rbm.toml`,
+  `submodules = ["src/a"]
+
+[systemd]
+unit_dir = "/etc/systemd/system"
+wanted_by = "multi-user.target"
+
+[default]
+restart = "on-failure"
+restart_sec = 3
+
+[[services]]
+name = "talker"
+command = "ros2 run demo_nodes_cpp talker"
+environment = { RCUTILS_COLORIZED_OUTPUT = "0" }
+`,
+);
+fs.writeFileSync(
+  `${ROOT}/ws/src/a/rbm.toml`,
+  `[[services]]
+name = "driver"
+command = "ros2 run a driver"
+`,
+);
+fs.writeFileSync(
+  `${ROOT}/ws/src/b/rbm.toml`,
+  `[[services]]
+name = "loose"
+command = "ros2 run b b"
+`,
+);
+fs.writeFileSync(LOG, "");
+process.env.RBM_FAKE_LOG = LOG;
+// The stand-in for rbm, and one without --json: where each writes what it was called with.
+fs.mkdirSync(`${ROOT}/bin`);
+const fake = fs
+  .readFileSync(path.join(HERE, "rbm-fake.sh"), "utf8")
+  .replaceAll("__CALLS__", LOG);
+for (const name of ["rbm", "rbm-old"])
+  fs.writeFileSync(`${ROOT}/bin/${name}`, fake, { mode: 0o755 });
+
+// --- the stand-in for the module `vscode`
+class Disposable {
+  constructor(fn) {
+    this.fn = fn;
+  }
+  static from(...items) {
+    return new Disposable(() => items.forEach((one) => one?.dispose()));
+  }
+  dispose() {
+    this.fn?.();
+  }
+}
+class Emitter {
+  constructor() {
+    this.listeners = new Set();
+  }
+  get event() {
+    return (listener, thisArgs, disposables) => {
+      const fn = thisArgs ? listener.bind(thisArgs) : listener;
+      this.listeners.add(fn);
+      const kept = new Disposable(() => this.listeners.delete(fn));
+      disposables?.push(kept);
+      return kept;
+    };
+  }
+  fire(x) {
+    for (const fn of [...this.listeners]) fn(x);
+  }
+  dispose() {
+    this.listeners.clear();
+  }
+}
+class Token {
+  constructor(source) {
+    this.source = source;
+    this.listeners = new Set();
+  }
+  get isCancellationRequested() {
+    return this.source.cancelled;
+  }
+  onCancellationRequested(listener) {
+    this.listeners.add(listener);
+    return new Disposable(() => this.listeners.delete(listener));
+  }
+}
+class CancellationTokenSource {
+  constructor() {
+    this.cancelled = false;
+    this.token = new Token(this);
+  }
+  cancel() {
+    if (this.cancelled) return;
+    this.cancelled = true;
+    for (const fn of [...this.token.listeners]) fn(undefined);
+  }
+  dispose() {
+    this.token.listeners.clear();
+  }
+}
+class Uri {
+  constructor(scheme, p) {
+    this.scheme = scheme;
+    this.path = p;
+  }
+  static file(p) {
+    return new Uri("file", p.startsWith("/") ? p : `/${p}`);
+  }
+  static parse(s) {
+    const m = /^([a-z-]+):\/\/([^/]*)(\/[^#?]*)?/.exec(s);
+    return new Uri(m[1], decodeURIComponent(m[3] ?? ""));
+  }
+  get fsPath() {
+    return this.path;
+  }
+  get authority() {
+    return "";
+  }
+  toString() {
+    return `${this.scheme}://${this.path.split("/").map(encodeURIComponent).join("/")}`;
+  }
+  with(change) {
+    return new Uri(change.scheme ?? this.scheme, change.path ?? this.path);
+  }
+  toJSON() {
+    return this.toString();
+  }
+}
+class Position {
+  constructor(line, character) {
+    this.line = line;
+    this.character = character;
+  }
+}
+const before = (a, b) =>
+  a.line < b.line || (a.line === b.line && a.character <= b.character);
+class Range {
+  constructor(...a) {
+    if (a.length === 4) {
+      this.start = new Position(a[0], a[1]);
+      this.end = new Position(a[2], a[3]);
+    } else {
+      this.start = a[0];
+      this.end = a[1];
+    }
+  }
+  get isEmpty() {
+    return (
+      this.start.line === this.end.line &&
+      this.start.character === this.end.character
+    );
+  }
+  contains(p) {
+    if (p instanceof Range)
+      return this.contains(p.start) && this.contains(p.end);
+    return before(this.start, p) && before(p, this.end);
+  }
+}
+class TextEdit {
+  constructor(range, newText) {
+    this.range = range;
+    this.newText = newText;
+  }
+  static replace(range, newText) {
+    return new TextEdit(range, newText);
+  }
+  static insert(at, newText) {
+    return new TextEdit(new Range(at, at), newText);
+  }
+  static delete(range) {
+    return new TextEdit(range, "");
+  }
+}
+class MarkdownString {
+  constructor(value = "") {
+    this.value = value;
+    this.isTrusted = false;
+  }
+  appendText(t) {
+    this.value += t
+      .replace(/([\\`*_{}[\]()#+\-.!|~<>])/g, "\\$1")
+      .replace(/\n/g, "  \n");
+    return this;
+  }
+  appendMarkdown(t) {
+    this.value += t;
+    return this;
+  }
+  appendCodeblock(c, l = "") {
+    this.value += `\n\`\`\`${l}\n${c}\n\`\`\`\n`;
+    return this;
+  }
+}
+class SnippetString {
+  constructor(value = "") {
+    this.value = value;
+  }
+}
+class TreeItem {
+  constructor(label, collapsibleState) {
+    this.label = label;
+    this.collapsibleState = collapsibleState;
+  }
+}
+class ThemeIcon {
+  constructor(id, color) {
+    this.id = id;
+    this.color = color;
+  }
+}
+class ThemeColor {
+  constructor(id) {
+    this.id = id;
+  }
+}
+class WorkspaceEdit {
+  constructor() {
+    this.changes = new Map();
+  }
+  replace(uri, range, newText) {
+    if (!this.changes.has(uri.toString()))
+      this.changes.set(uri.toString(), { uri, edits: [] });
+    this.changes
+      .get(uri.toString())
+      .edits.push(TextEdit.replace(range, newText));
+  }
+  *entries() {
+    for (const { uri, edits } of this.changes.values()) yield [uri, edits];
+  }
+}
+class DebugAdapterInline {
+  constructor(debugAdapter) {
+    this.debugAdapter = debugAdapter;
+  }
+}
+
+const defaults = {};
+for (const [key, spec] of Object.entries(
+  manifest.contributes.configuration.properties,
+))
+  defaults[key] = spec.default;
+const overrides = {
+  "rbm.binaryPath": `${ROOT}/bin/rbm`,
+  "rbm.refreshIntervalSeconds": 0,
+};
+const configuration = new Emitter();
+const configurationOf = (section) => ({
+  get(key, fallback) {
+    const full = section ? `${section}.${key}` : key;
+    return full in overrides
+      ? overrides[full]
+      : full in defaults
+        ? defaults[full]
+        : fallback;
+  },
+  update(key, value) {
+    overrides[section ? `${section}.${key}` : key] = value;
+    configuration.fire(section ?? "");
+  },
+  has(key) {
+    return (section ? `${section}.${key}` : key) in defaults;
+  },
+});
+
+let versions = 0;
+function documentOf(uri, text, languageId = "rbm") {
+  const lines = () => text.split("\n");
+  const doc = {
+    uri,
+    languageId,
+    version: ++versions,
+    isDirty: false,
+    isClosed: false,
+    isUntitled: false,
+    fileName: uri.fsPath,
+    get lineCount() {
+      return lines().length;
+    },
+    getText: (range) =>
+      range
+        ? text.slice(doc.offsetAt(range.start), doc.offsetAt(range.end))
+        : text,
+    lineAt(at) {
+      const i = typeof at === "number" ? at : at.line;
+      const all = lines();
+      const line = all[Math.max(0, Math.min(i, all.length - 1))];
+      return {
+        text: line,
+        range: new Range(i, 0, i, line.length),
+        rangeIncludingLineBreak: new Range(i, 0, i + 1, 0),
+        firstNonWhitespaceCharacterIndex: line.length - line.trimStart().length,
+        isEmptyOrWhitespace: /^\s*$/.test(line),
+      };
+    },
+    offsetAt(p) {
+      const all = lines();
+      let at = 0;
+      for (let i = 0; i < Math.min(p.line, all.length - 1); i++)
+        at += all[i].length + 1;
+      return (
+        at + Math.min(p.character, all[Math.min(p.line, all.length - 1)].length)
+      );
+    },
+    positionAt(off) {
+      const all = lines();
+      let rest = off;
+      for (let i = 0; i < all.length; i++) {
+        if (rest <= all[i].length) return new Position(i, Math.max(0, rest));
+        rest -= all[i].length + 1;
+      }
+      return new Position(all.length - 1, all[all.length - 1].length);
+    },
+    validateRange: (r) => r,
+    validatePosition: (p) => p,
+    getWordRangeAtPosition: () => undefined,
+    save: async () => {
+      doc.isDirty = false;
+      return true;
+    },
+    set text(t) {
+      text = t;
+      doc.version = ++versions;
+    },
+  };
+  return doc;
+}
+
+const documents = [];
+const opened = new Emitter();
+const changed = new Emitter();
+const closed = new Emitter();
+const saved = new Emitter();
+const foldersChanged = new Emitter();
+async function openTextDocument(at) {
+  const uri =
+    at instanceof Uri ? at : typeof at === "string" ? Uri.file(at) : at.uri;
+  let text = "";
+  try {
+    text = await fs.promises.readFile(uri.fsPath, "utf8");
+  } catch {
+    // Not on disk: an empty document, as VS Code makes one.
+  }
+  const known = documents.find((one) => one.uri.toString() === uri.toString());
+  if (known) return known;
+  const doc = documentOf(
+    uri,
+    text,
+    uri.path.endsWith("rbm.toml") ? "rbm" : "plaintext",
+  );
+  documents.push(doc);
+  opened.fire(doc);
+  return doc;
+}
+async function applyEdit(edit) {
+  for (const [uri, edits] of edit.entries()) {
+    const doc = documents.find((one) => one.uri.toString() === uri.toString());
+    if (!doc) throw new Error(`no document ${uri}`);
+    doc.text = applyTo(doc, edits);
+    changed.fire({ document: doc, contentChanges: [], reason: 0 });
+  }
+  return true;
+}
+function applyTo(doc, edits) {
+  let text = doc.getText();
+  for (const one of [...edits].sort(
+    (a, b) => doc.offsetAt(b.range.start) - doc.offsetAt(a.range.start),
+  ))
+    text =
+      text.slice(0, doc.offsetAt(one.range.start)) +
+      one.newText +
+      text.slice(doc.offsetAt(one.range.end));
+  return text;
+}
+
+const FileType = { File: 1, Directory: 2, SymbolicLink: 64 };
+const disk = fs.promises;
+const kindOf = async (at) => {
+  const st = await disk.lstat(at);
+  return st.isSymbolicLink()
+    ? FileType.SymbolicLink
+    : st.isDirectory()
+      ? FileType.Directory
+      : FileType.File;
+};
+const workspace = {
+  fs: {
+    async stat(uri) {
+      const type = await kindOf(uri.fsPath);
+      const st = await disk.stat(uri.fsPath);
+      return { type, ctime: st.ctimeMs, mtime: st.mtimeMs, size: st.size };
+    },
+    async readDirectory(uri) {
+      const out = [];
+      for (const name of await disk.readdir(uri.fsPath))
+        out.push([
+          name,
+          await kindOf(path.join(uri.fsPath, name)).catch(() => 0),
+        ]);
+      return out;
+    },
+    readFile: (uri) => disk.readFile(uri.fsPath),
+    writeFile: (uri, content) => disk.writeFile(uri.fsPath, content),
+  },
+  getConfiguration: configurationOf,
+  get isTrusted() {
+    return harness.trusted;
+  },
+  get workspaceFolders() {
+    return harness.folders;
+  },
+  get textDocuments() {
+    return documents;
+  },
+  onDidOpenTextDocument: opened.event,
+  onDidChangeTextDocument: changed.event,
+  onDidCloseTextDocument: closed.event,
+  onDidSaveTextDocument: saved.event,
+  onDidChangeWorkspaceFolders: foldersChanged.event,
+  onDidChangeConfiguration(listener) {
+    return configuration.event((section) =>
+      listener({
+        affectsConfiguration: (key) =>
+          section === "" || key === section || key.startsWith(`${section}.`),
+      }),
+    );
+  },
+  openTextDocument,
+  applyEdit,
+  createFileSystemWatcher: () => ({
+    onDidCreate: () => new Disposable(),
+    onDidChange: () => new Disposable(),
+    onDidDelete: () => new Disposable(),
+    dispose() {},
+  }),
+};
+
+const script = {
+  picks: [],
+  inputs: [],
+  buttons: [],
+  prompts: [],
+  progress: [],
+};
+const picks = (items, options) => {
+  script.prompts.push({
+    pick: options?.title ?? options?.placeHolder,
+    placeHolder: options?.placeHolder,
+    items: items.map((one) => one.label),
+  });
+  const next = script.picks.shift();
+  if (next === undefined)
+    return Promise.resolve(
+      options?.canPickMany
+        ? items.length > 0
+          ? [items[0]]
+          : undefined
+        : items.length === 1
+          ? items[0]
+          : undefined,
+    );
+  return Promise.resolve(next(items));
+};
+const buttons = (kind, message, rest) => {
+  const words = rest.filter((one) => typeof one === "string");
+  script.prompts.push({ kind, message, words });
+  const next = script.buttons.shift();
+  return Promise.resolve(next === undefined ? undefined : next(words));
+};
+const active = { editor: undefined };
+const bars = [];
+const views = {};
+const visibility = new Emitter();
+const window = {
+  get activeTextEditor() {
+    return active.editor;
+  },
+  get visibleTextEditors() {
+    return active.editor ? [active.editor] : [];
+  },
+  onDidChangeActiveTextEditor: () => new Disposable(),
+  showQuickPick: picks,
+  showInputBox: (options) => {
+    script.prompts.push({
+      kind: "input",
+      input: options.title,
+      prompt: options.prompt,
+      placeHolder: options.placeHolder,
+      value: options.value,
+    });
+    const next = script.inputs.shift();
+    return Promise.resolve(
+      next === undefined
+        ? undefined
+        : typeof next === "function"
+          ? next(options)
+          : next,
+    );
+  },
+  showInformationMessage: (message, ...rest) => buttons("info", message, rest),
+  showWarningMessage: (message, ...rest) => buttons("warning", message, rest),
+  showErrorMessage: (message, ...rest) => buttons("error", message, rest),
+  withProgress: (options, task) => {
+    script.progress.push(options.title);
+    return task({ report() {} }, new CancellationTokenSource().token);
+  },
+  createTreeView: (id, options) => {
+    const view = {
+      id,
+      provider: options.treeDataProvider,
+      visible: false,
+      onDidChangeVisibility: visibility.event,
+      selection: [],
+      message: undefined,
+      async reveal() {},
+      dispose() {},
+    };
+    views[id] = view;
+    return view;
+  },
+  createStatusBarItem: (...args) => {
+    const item = {
+      args,
+      text: "",
+      tooltip: "",
+      command: "",
+      shown: false,
+      backgroundColor: undefined,
+      show() {
+        this.shown = true;
+      },
+      hide() {
+        this.shown = false;
+      },
+      dispose() {},
+    };
+    bars.push(item);
+    return item;
+  },
+  createOutputChannel: (name) => ({
+    name,
+    lines: [],
+    info(l) {
+      this.lines.push(`info ${l}`);
+    },
+    warn(l) {
+      this.lines.push(`warn ${l}`);
+    },
+    error(l) {
+      this.lines.push(`error ${l}`);
+    },
+    debug(l) {
+      this.lines.push(`debug ${l}`);
+    },
+    trace(l) {
+      this.lines.push(`trace ${l}`);
+    },
+    show() {},
+    replace() {},
+    dispose() {},
+  }),
+  async showTextDocument(document, options) {
+    const range = options?.selection ?? new Range(0, 0, 0, 0);
+    active.editor = {
+      document,
+      selection: {
+        range,
+        start: range.start,
+        end: range.end,
+        active: range.start,
+        anchor: range.start,
+      },
+    };
+  },
+  openTextDocument,
+};
+
+const commands = new Map();
+const unbound = [];
+const context = {};
+const started = new Emitter();
+const terminated = new Emitter();
+const debug = {
+  registerDebugConfigurationProvider: (type, provider) => {
+    debug.configuration = { type, provider };
+    return new Disposable();
+  },
+  registerDebugAdapterDescriptorFactory: (type, factory) => {
+    debug.factory = { type, factory };
+    return new Disposable();
+  },
+  onDidStartDebugSession: started.event,
+  onDidTerminateDebugSession: terminated.event,
+  async startDebugging(folder, configurationOrCommand) {
+    debug.last = { folder, configurationOrCommand };
+    return true;
+  },
+  async stopDebugging(session) {
+    debug.stopped = session;
+  },
+};
+const vscode = {
+  Disposable,
+  EventEmitter: Emitter,
+  CancellationTokenSource,
+  Uri,
+  Position,
+  Range,
+  TextEdit,
+  MarkdownString,
+  SnippetString,
+  TreeItem,
+  TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
+  ThemeIcon,
+  ThemeColor,
+  WorkspaceEdit,
+  Diagnostic: class {
+    constructor(range, message, severity) {
+      this.range = range;
+      this.message = message;
+      this.severity = severity;
+    }
+  },
+  DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
+  CompletionItem: class {
+    constructor(label, kind) {
+      this.label = label;
+      this.kind = kind;
+    }
+  },
+  CompletionItemKind: new Proxy({}, { get: (_, key) => key }),
+  SymbolKind: new Proxy({}, { get: (_, key) => key }),
+  FoldingRange: class {
+    constructor(start, end, kind) {
+      this.start = start;
+      this.end = end;
+      this.kind = kind;
+    }
+  },
+  FoldingRangeKind: { Comment: 1, Imports: 2, Region: 3 },
+  CodeLens: class {
+    constructor(range, command) {
+      this.range = range;
+      this.command = command;
+    }
+  },
+  Hover: class {
+    constructor(contents, range) {
+      this.contents = contents;
+      this.range = range;
+    }
+  },
+  DocumentSymbol: class {
+    constructor(name, detail, kind, range, selectionRange) {
+      Object.assign(this, {
+        name,
+        detail,
+        kind,
+        range,
+        selectionRange,
+        children: [],
+      });
+    }
+  },
+  StatusBarAlignment: { Left: 1, Right: 2 },
+  ProgressLocation: { SourceControl: 1, Window: 10, Notification: 15 },
+  DebugAdapterInlineImplementation: DebugAdapterInline,
+  FileType,
+  workspace,
+  window,
+  debug,
+  commands: {
+    registerCommand(id, handler, thisArg) {
+      // A method that is not an arrow needs its object: VS Code calls a command with none.
+      if (thisArg === undefined && handler.prototype !== undefined)
+        unbound.push(id);
+      commands.set(id, thisArg ? handler.bind(thisArg) : handler);
+      return new Disposable();
+    },
+    async executeCommand(id, ...args) {
+      if (id === "setContext") {
+        context[args[0]] = args[1];
+        return;
+      }
+      if (!commands.has(id)) throw new Error(`no command ${id}`);
+      return commands.get(id)(...args);
+    },
+  },
+  languages: {
+    registerCompletionItemProvider: (selector, provider, ...triggers) => (
+      (vscode.providers.completion = { selector, provider, triggers }),
+      new Disposable()
+    ),
+    registerHoverProvider: (selector, provider) => (
+      (vscode.providers.hover = { selector, provider }),
+      new Disposable()
+    ),
+    registerDocumentSymbolProvider: (selector, provider) => (
+      (vscode.providers.symbols = { selector, provider }),
+      new Disposable()
+    ),
+    registerFoldingRangeProvider: (selector, provider) => (
+      (vscode.providers.folding = { selector, provider }),
+      new Disposable()
+    ),
+    registerDocumentRangeFormattingEditProvider: (selector, provider) => (
+      (vscode.providers.rangeFormat = { selector, provider }),
+      new Disposable()
+    ),
+    registerDocumentFormattingEditProvider: (selector, provider) => (
+      (vscode.providers.format = { selector, provider }),
+      new Disposable()
+    ),
+    registerCodeLensProvider: (selector, provider) => (
+      (vscode.providers.lenses = { selector, provider }),
+      new Disposable()
+    ),
+    createDiagnosticCollection: () => {
+      const mine = new Map();
+      return {
+        set(uri, list) {
+          mine.set(uri.toString(), list);
+          vscode.diagnostics.set(uri.toString(), list);
+        },
+        delete(uri) {
+          mine.delete(uri.toString());
+          vscode.diagnostics.delete(uri.toString());
+        },
+        get(uri) {
+          return mine.get(uri.toString());
+        },
+        dispose() {},
+      };
+    },
+  },
+  providers: {},
+  diagnostics: new Map(),
+};
+const harness = { trusted: true, folders: [] };
+// No installer is ever fetched here.
+globalThis.fetch = async () => {
+  throw new Error("the harness fetches nothing");
+};
+
+const original = Module._load;
+Module._load = function (request, ...rest) {
+  return request === "vscode" ? vscode : original.call(this, request, ...rest);
+};
+const require = createRequire(`${REPO}/dist/extension.js`);
+
+// --- checks
+const results = [];
+const check = (name, ok, detail = "") => {
+  results.push({ name, ok: !!ok, detail });
+};
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(test, ms = 8000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (test()) return true;
+    await sleep(20);
+  }
+  return test();
+}
+const calls = () =>
+  fs
+    .readFileSync(LOG, "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => line.split("\t"));
+const show = (value) => JSON.stringify(value) ?? "";
+
+try {
+  const stale = new Set(
+    fs.readdirSync(tmpdir()).filter((name) => name.startsWith("rbm-vscode-")),
+  );
+  const extension = require(`${REPO}/dist/extension.js`);
+  const subscriptions = [];
+  extension.activate({
+    subscriptions,
+    extensionPath: REPO,
+    globalState: {},
+    workspaceState: {},
+    secrets: {},
+  });
+  check("activate returns without throwing", true);
+
+  // The manifest and the code say the same commands.
+  const declared = manifest.contributes.commands.map((one) => one.command);
+  const registered = [...commands.keys()];
+  check(
+    "every command that is a method is registered with its object",
+    unbound.length === 0,
+    unbound.join(" "),
+  );
+  check(
+    "every command of the manifest is registered, and no other",
+    declared.every((id) => registered.includes(id)) &&
+      registered.every((id) => declared.includes(id)),
+    `declared ${declared.length}, registered ${registered.length}: ${registered.filter((id) => !declared.includes(id))} ${declared.filter((id) => !registered.includes(id))}`,
+  );
+  const menus =
+    JSON.stringify(manifest.contributes.menus) +
+    JSON.stringify(manifest.contributes.viewsWelcome);
+  const used = [...menus.matchAll(/command:([a-z.]+)/g)].map((m) => m[1]);
+  check(
+    "every command a menu or a welcome names is registered",
+    used.every((id) => registered.includes(id) || id === "rbm.services.focus"),
+    used.filter((id) => !registered.includes(id)).join(" "),
+  );
+  const debuggers = manifest.contributes.debuggers[0];
+  check(
+    "every command the buttons above the file run is registered",
+    used.length > 0 &&
+      [
+        "rbm.services.focus",
+        "rbm.install",
+        "rbm.services.apply",
+        "rbm.services.update",
+        "rbm.services.build",
+        "rbm.add",
+      ].every((id) => id === "rbm.services.focus" || registered.includes(id)),
+  );
+  check(
+    "the debug type is one, and its snippets and attributes agree",
+    debug.configuration?.type === debuggers.type &&
+      debug.factory?.type === debuggers.type &&
+      debuggers.configurationSnippets.every((one) =>
+        Object.keys(one.body).every(
+          (key) =>
+            ["type", "request", "name"].includes(key) ||
+            key in debuggers.configurationAttributes.launch.properties,
+        ),
+      ) &&
+      !("required" in debuggers.configurationAttributes.launch),
+    show(debuggers.configurationSnippets.map((one) => Object.keys(one.body))),
+  );
+
+  // rbm is found: the fake, with --json.
+  check(
+    "rbm is looked for when the window starts",
+    await until(() => context["rbm.checked"] === true),
+  );
+  check("rbm.installed is said", context["rbm.installed"] === true);
+  check(
+    "the language is registered for every provider",
+    [
+      "completion",
+      "hover",
+      "symbols",
+      "folding",
+      "rangeFormat",
+      "format",
+      "lenses",
+    ].every((one) => vscode.providers[one]?.selector.language === "rbm"),
+    Object.keys(vscode.providers).join(" "),
+  );
+  check(
+    "the same object gives the outline and the folding",
+    vscode.providers.symbols.provider === vscode.providers.folding.provider,
+  );
+  check(
+    "completion is triggered by characters",
+    vscode.providers.completion.triggers.every((t) => typeof t === "string") &&
+      vscode.providers.completion.triggers.length > 0,
+    show(vscode.providers.completion.triggers),
+  );
+
+  // No folder open: nothing to show.
+  const tree = views["rbm.services"].provider;
+  let items = tree.getChildren();
+  check(
+    "no folder, no rows, and no workspace context",
+    items.length === 0 && context["rbm.workspace"] === false,
+  );
+
+  // A folder of the family.
+  const ws = Uri.file(`${ROOT}/ws`);
+  harness.folders = [{ uri: ws, name: "ws", index: 0 }];
+  await commands.get("rbm.refresh")();
+  items = tree.getChildren();
+  check(
+    "the root is one workspace, its own",
+    items.length === 1 && items[0].kind === "workspace" && items[0].own,
+    show(items.map((one) => one.kind)),
+  );
+  let row = tree.getTreeItem(items[0]);
+  check(
+    "its row says what it is and opens its file",
+    row.contextValue === "workspace own" &&
+      row.description.includes("running") &&
+      row.command.command === "rbm.openConfig" &&
+      row.command.arguments[0] === `${ROOT}/ws`,
+    `${row.contextValue} | ${row.description}`,
+  );
+  const under = tree.getChildren(items[0]);
+  check(
+    "under it the service, then the registered and the unregistered workspace",
+    show(
+      under.map((one) =>
+        one.kind === "service"
+          ? `service:${one.service.name}`
+          : `workspace:${one.node.directory.replace(ROOT, "")}`,
+      ),
+    ) ===
+      show(["service:talker", "workspace:/ws/src/a", "workspace:/ws/src/b"]),
+    show(under.map((one) => one.kind)),
+  );
+  const serviceRow = tree.getTreeItem(under[0]);
+  check(
+    "the service row shows the state the status read and what its tooltip says",
+    serviceRow.contextValue === "service running" &&
+      serviceRow.description === "running" &&
+      serviceRow.tooltip.value.includes("`rbm start talker`"),
+    `${serviceRow.contextValue} | ${serviceRow.description}`,
+  );
+  const registeredRow = tree.getTreeItem(under[1]);
+  const looseRow = tree.getTreeItem(under[2]);
+  check(
+    "a registered child and one the file above does not know of are told apart",
+    registeredRow.contextValue === "workspace child" &&
+      looseRow.contextValue === "workspace unregistered" &&
+      looseRow.description.includes("not registered") &&
+      registeredRow.description.includes(registeredRow.label),
+    `${registeredRow.contextValue} | ${looseRow.contextValue} | ${looseRow.description}`,
+  );
+  check(
+    "contexts for the menus",
+    context["rbm.workspace"] === true &&
+      context["rbm.services"] === true &&
+      context["rbm.submodules"] === true,
+    show(context),
+  );
+
+  // Not trusted: nothing runs.
+  harness.trusted = false;
+  let count = calls().length;
+  await commands.get("rbm.service.start")(ws.toString(), "talker");
+  check(
+    "in a workspace that is not trusted, no rbm runs and it is said",
+    calls().length === count &&
+      script.prompts.at(-1)?.message?.includes("not trusted"),
+    show(script.prompts.at(-1)),
+  );
+  harness.trusted = true;
+
+  // Start from a button above the file, and from the row of the view.
+  script.prompts.length = 0;
+  await commands.get("rbm.service.start")(ws.toString(), "talker");
+  let made = calls().slice(count);
+  check(
+    "Start from a CodeLens runs rbm start talker in the workspace, with the helper of sudo",
+    made.some(
+      (c) =>
+        c[1] === "start talker" && c[0] === `${ROOT}/ws` && c[2] === "askpass",
+    ),
+    show(made),
+  );
+  check(
+    "Start ended without a word",
+    script.prompts.length === 0,
+    show(script.prompts),
+  );
+  count = calls().length;
+  await commands.get("rbm.service.start")(under[0]);
+  made = calls().slice(count);
+  check(
+    "Start from the row of the service runs the same",
+    made.some((c) => c[1] === "start talker" && c[0] === `${ROOT}/ws`),
+    show(made),
+  );
+  script.picks.push((list) => list.find((one) => one.label === "loose"));
+  count = calls().length;
+  await commands.get("rbm.service.restart")(under[2]);
+  made = calls().slice(count);
+  check(
+    "Restart from the row of the loose workspace runs there, for the service picked",
+    made.some((c) => c[1] === "restart loose" && c[0] === `${ROOT}/ws/src/b`),
+    show(made),
+  );
+  count = calls().length;
+  await commands.get("rbm.service.enable")(tree.getChildren(under[1])[0]);
+  made = calls().slice(count);
+  check(
+    "Enable from the row of a service of a submodule runs in that one",
+    made.some((c) => c[1] === "enable driver" && c[0] === `${ROOT}/ws/src/a`),
+    show(made),
+  );
+
+  // Register and unregister from the row.
+  count = calls().length;
+  await commands.get("rbm.submodule.registerHere")(under[2]);
+  made = calls().slice(count);
+  check(
+    "Register from the row of the unregistered workspace: the file above takes it in",
+    made.some((c) => c[1] === "submodule add src/b" && c[0] === `${ROOT}/ws`),
+    show(made),
+  );
+  count = calls().length;
+  await commands.get("rbm.submodule.unregisterHere")(under[1]);
+  made = calls().slice(count);
+  check(
+    "Unregister from the row of a registered one, by the entry as written",
+    made.some(
+      (c) => c[1] === "submodule remove src/a" && c[0] === `${ROOT}/ws`,
+    ),
+    show(made),
+  );
+  count = calls().length;
+  await commands.get("rbm.submodule.registerHere")(under[1]);
+  await commands.get("rbm.submodule.unregisterHere")(under[2]);
+  await commands.get("rbm.submodule.registerHere")({ kind: "notice" });
+  await commands.get("rbm.submodule.registerHere")();
+  check("neither acts on a row that is not its own", calls().length === count);
+
+  // The lists of the view's title.
+  script.picks.push(() => undefined);
+  count = calls().length;
+  await commands.get("rbm.submodule.add")(ws.toString());
+  made = calls().slice(count);
+  check(
+    "Register Submodule… reads what is below from the disk and asks; nothing runs until it is said",
+    made.length === 0 &&
+      script.prompts.at(-1)?.pick === "Register Submodule" &&
+      show(script.prompts.at(-1).items) === show(["src/b"]),
+    show(script.prompts.at(-1)),
+  );
+  script.picks.push((list) => list.slice(0, 1));
+  count = calls().length;
+  await commands.get("rbm.submodule.add")(ws.toString());
+  made = calls().slice(count);
+  check(
+    "picked, rbm submodule add runs with what was",
+    made.some((c) => c[1] === "submodule add src/b"),
+    show(made),
+  );
+  script.picks.push((list) => list.slice(0, 1));
+  count = calls().length;
+  await commands.get("rbm.submodule.remove")(ws.toString());
+  made = calls().slice(count);
+  check(
+    "Unregister Submodule… lists the registered ones, and runs when said",
+    made.some((c) => c[1] === "submodule remove src/a") &&
+      script.prompts.at(-1)?.items?.[0] === "src/a",
+    show(made),
+  );
+
+  // A refusal is shown with the words of rbm.
+  process.env.RBM_FAKE_FAIL = "apply";
+  script.buttons.push((words) => words[0]);
+  await commands.get("rbm.services.apply")(ws.toString());
+  delete process.env.RBM_FAKE_FAIL;
+  check(
+    "a refusal is shown as rbm said it, with the Output offered",
+    script.prompts.some(
+      (one) =>
+        one.message ===
+          "rbm apply did not do: error: apply is refused by the fake" &&
+        one.words.includes("Show Output"),
+    ),
+    show(script.prompts.filter((one) => one.message?.includes("did not do"))),
+  );
+
+  // The password sudo asks for: asked once in a box, then kept.
+  script.inputs.push("right");
+  let asked = script.prompts.length;
+  await commands.get("rbm.services.apply")(ws.toString());
+  const applied = calls().filter((c) => c[1] === "apply");
+  const asks = script.prompts
+    .slice(asked)
+    .filter((one) => one.kind === "input");
+  check(
+    "apply: asked for the password when the helper left its mark",
+    asks.length === 1 &&
+      asks[0].prompt.includes("rbm needs root") &&
+      applied.length >= 3 &&
+      applied.at(-1)[2] === "askpass password",
+    show([asks, applied.slice(-2)]),
+  );
+  process.env.RBM_FAKE_FAIL = "apply";
+  script.buttons.push(() => undefined);
+  count = calls().length;
+  asked = script.prompts.length;
+  await commands.get("rbm.services.apply")(ws.toString());
+  made = calls().slice(count);
+  check(
+    "with the password kept, rbm runs once more with it and is not asked again",
+    made.filter((c) => c[1] === "apply").length === 1 &&
+      made.find((c) => c[1] === "apply")[2] === "askpass password" &&
+      !script.prompts.slice(asked).some((one) => one.kind === "input"),
+    show([made, script.prompts.slice(asked)]),
+  );
+  delete process.env.RBM_FAKE_FAIL;
+  const helpers = fs
+    .readdirSync(tmpdir())
+    .filter((name) => name.startsWith("rbm-vscode-") && !stale.has(name));
+  const held = helpers.flatMap((name) =>
+    fs
+      .readdirSync(path.join(tmpdir(), name))
+      .map((file) => [
+        file,
+        fs.readFileSync(path.join(tmpdir(), name, file), "utf8"),
+      ]),
+  );
+  check(
+    "one directory of this user alone holds the helper, and no password is in it",
+    helpers.length === 1 &&
+      (fs.statSync(path.join(tmpdir(), helpers[0])).mode & 0o777) === 0o700 &&
+      held.some(
+        ([file, body]) =>
+          file === "askpass.sh" && body.includes("RBM_SUDO_PASSWORD"),
+      ) &&
+      !held.some(([, body]) => body.includes("right")),
+    show([helpers, held.map(([file]) => file)]),
+  );
+  count = calls().length;
+  asked = script.prompts.length;
+  script.picks.push((list) => list.filter((one) => one.label === "src/b"));
+  await commands.get("rbm.submodule.add")(items[0]);
+  made = calls().slice(count);
+  check(
+    "a command that needs no root runs without the helper and without the password",
+    made.some((c) => c[1] === "submodule add src/b" && c[2] === ""),
+    show(made),
+  );
+  script.buttons.push(() => undefined);
+  count = calls().length;
+  await commands.get("rbm.services.uninstall")(ws.toString());
+  check(
+    "Uninstall asks, and nothing runs when it is not said",
+    calls().length === count &&
+      script.prompts.at(-1).message.includes("Stop, disable and remove"),
+    script.prompts.at(-1).message,
+  );
+
+  // The providers on the file of the root.
+  const doc = await openTextDocument(Uri.file(`${ROOT}/ws/rbm.toml`));
+  await window.showTextDocument(doc);
+  const at = (needle) =>
+    doc.positionAt(doc.getText().indexOf(needle) + needle.length);
+  const completions =
+    await vscode.providers.completion.provider.provideCompletionItems(
+      doc,
+      at("restart_sec = "),
+    );
+  check(
+    "completion where a number is taken offers nothing of lists",
+    Array.isArray(completions) && completions.length === 0,
+    show(completions?.map((one) => one.label)),
+  );
+  const policy =
+    await vscode.providers.completion.provider.provideCompletionItems(
+      doc,
+      at('restart = "'),
+    );
+  check(
+    "completion offers the policies of restart, as snippets",
+    policy.some(
+      (one) =>
+        one.label === "on-failure" && one.insertText instanceof SnippetString,
+    ),
+    show(policy.map((one) => [one.label, one.insertText?.value])),
+  );
+  const key = at("restart_sec");
+  const hover = vscode.providers.hover.provider.provideHover(
+    doc,
+    new Position(key.line, key.character - 2),
+  );
+  check(
+    "hover on a setting says its meaning in Markdown",
+    hover instanceof vscode.Hover &&
+      hover.contents.value.length > 10 &&
+      hover.range.start.line === key.line,
+    hover?.contents?.value?.slice(0, 80),
+  );
+  const symbols = vscode.providers.symbols.provider.provideDocumentSymbols(doc);
+  const names = (list) =>
+    list.map(
+      (one) => `${one.name}(${one.children.map((c) => c.name).join(",")})`,
+    );
+  check(
+    "the outline is the file's tables and its services",
+    show(names(symbols)) ===
+      show([
+        "submodules()",
+        "systemd(unit_dir,wanted_by)",
+        "default(restart,restart_sec)",
+        "talker(name,command,environment)",
+      ]),
+    names(symbols).join(" "),
+  );
+  check(
+    "every symbol's selection lies within its range",
+    symbols.every(
+      (one) =>
+        one.range.contains(one.selectionRange.start) &&
+        one.range.contains(one.selectionRange.end) &&
+        one.range.start.line <= one.range.end.line &&
+        one.range.end.line < doc.lineCount,
+    ),
+  );
+  const folds = vscode.providers.folding.provider.provideFoldingRanges(doc);
+  check(
+    "folding ranges have lines within the file",
+    folds.every((one) => one.end < doc.lineCount && one.start <= one.end),
+    show(folds),
+  );
+  const edits =
+    vscode.providers.format.provider.provideDocumentFormattingEdits(doc);
+  const formatted = applyTo(doc, edits);
+  check(
+    "formatting lines up the `=` of neighboring settings, and nothing else",
+    formatted.includes(
+      '[systemd]\nunit_dir  = "/etc/systemd/system"\nwanted_by = "multi-user.target"',
+    ) &&
+      formatted.includes('restart     = "on-failure"\nrestart_sec = 3') &&
+      formatted.replace(/[ =]+/g, " ") === doc.getText().replace(/[ =]+/g, " "),
+    show(
+      formatted.slice(
+        formatted.indexOf("[systemd]"),
+        formatted.indexOf("[[services]]"),
+      ),
+    ),
+  );
+  const part = new Range(
+    at("[default]").line,
+    0,
+    at("restart_sec = 3").line,
+    doc.lineAt(at("restart_sec = 3").line).text.length,
+  );
+  const some =
+    vscode.providers.rangeFormat.provider.provideDocumentRangeFormattingEdits(
+      doc,
+      part,
+    );
+  check(
+    "formatting a range leaves the lines outside it alone",
+    applyTo(doc, some).includes('unit_dir = "/etc/systemd/system"') &&
+      applyTo(doc, some).includes('restart     = "on-failure"'),
+    show(some.map((one) => one.newText)),
+  );
+  doc.text = doc
+    .getText()
+    .replace("restart_sec = 3", "restart_sec = 3\nnonsense = 1");
+  changed.fire({ document: doc, contentChanges: [], reason: 0 });
+  await sleep(500);
+  const found = vscode.diagnostics.get(doc.uri.toString()) ?? [];
+  const lineOf = (needle) =>
+    doc
+      .getText()
+      .split("\n")
+      .findIndex((l) => l.startsWith(needle));
+  check(
+    "diagnostics say what rbm refuses, where, as errors of rbm",
+    found.some(
+      (one) =>
+        one.message.startsWith("unknown field `nonsense`") &&
+        one.range.start.line === lineOf("nonsense") &&
+        one.severity === 0 &&
+        one.source === "rbm",
+    ),
+    show(found.map((one) => [one.message.slice(0, 40), one.range.start.line])),
+  );
+  doc.text = doc.getText().replace("\nnonsense = 1", "");
+  changed.fire({ document: doc, contentChanges: [], reason: 0 });
+  await sleep(500);
+  check(
+    "mended, the diagnostics go",
+    (vscode.diagnostics.get(doc.uri.toString()) ?? []).length === 0,
+    show(vscode.diagnostics.get(doc.uri.toString())?.map((one) => one.message)),
+  );
+  const lenses = vscode.providers.lenses.provider.provideCodeLenses(doc);
+  const titles = lenses.map((one) => one.command.title);
+  check(
+    "the buttons above the file: the workspace's, the service's, the two for environments",
+    show(titles) ===
+      show([
+        "$(cloud-upload) Apply",
+        "$(refresh) Update",
+        "$(tools) Build",
+        "$(list-tree) Status",
+        "$(add) Service",
+        "$(debug-start) Start",
+        "$(debug-stop) Stop",
+        "$(debug-restart) Restart",
+        "$(output) Logs",
+        "$(add) Environment",
+        "$(add) Environment",
+      ]),
+    titles.join(" | "),
+  );
+  check(
+    "a button names the file and the service",
+    lenses[5].command.command === "rbm.service.start" &&
+      lenses[5].command.arguments[1] === "talker" &&
+      lenses[9].command.arguments[0] === doc.uri.toString() &&
+      lenses[9].command.arguments[1] ===
+        `service@${lineOf('name = "talker"')}` &&
+      lenses[9].range.start.line === lineOf('name = "talker"'),
+    show(lenses.slice(5).map((one) => one.command.arguments)),
+  );
+
+  // Add Environment Variable: into the inline table of the service.
+  script.inputs.push("ROS_DOMAIN_ID", "7");
+  await commands.get("rbm.environment.add")(
+    doc.uri.toString(),
+    lenses[9].command.arguments[1],
+  );
+  check(
+    "a variable goes into the inline table of the service, as TOML writes an integer",
+    doc
+      .getText()
+      .includes(
+        'environment = { RCUTILS_COLORIZED_OUTPUT = "0", ROS_DOMAIN_ID = 7 }',
+      ),
+    doc
+      .getText()
+      .split("\n")
+      .find((l) => l.includes("environment")),
+  );
+  script.inputs.push("ROS_LOCALHOST_ONLY", '"1"');
+  await commands.get("rbm.environment.add")(doc.uri.toString(), "default");
+  check(
+    "for [default] a table is made, where the file has the kind",
+    doc.getText().includes('environment = { ROS_LOCALHOST_ONLY = "1" }'),
+    doc
+      .getText()
+      .split("\n")
+      .filter((l) => l.includes("environment"))
+      .join(" / "),
+  );
+  script.inputs.push("A_B", "x");
+  script.picks.push((list) => list.find((one) => one.label.includes("talker")));
+  // The cursor where no table is: on the first line.
+  await window.showTextDocument(doc, { selection: new Range(0, 0, 0, 0) });
+  await commands.get("rbm.environment.add")(doc.uri.toString());
+  check(
+    "asked which environment when the cursor says",
+    doc.getText().includes('ROS_DOMAIN_ID = 7, A_B = "x" }'),
+    doc
+      .getText()
+      .split("\n")
+      .find((l) => l.includes("A_B")),
+  );
+  script.inputs.push(undefined);
+  const before_ = doc.getText();
+  await commands.get("rbm.environment.add")(doc.uri.toString(), "default");
+  check(
+    "given no name, nothing is written",
+    doc.getText() === before_,
+    show(script.prompts.slice(-2)),
+  );
+
+  // Add Service: the wizard on the listing.
+  script.picks.push(
+    (list) => list[0],
+    (list) => [list[0]],
+    (list) => list[0],
+  );
+  script.inputs.push("/dev/ttyUSB1", "referee", "Referees");
+  count = calls().length;
+  await commands.get("rbm.add")(doc.uri.toString());
+  made = calls().slice(count);
+  check(
+    "the wizard lists the packages, then writes with everything given and --yes",
+    made.some((c) => c[1] === "add --list") &&
+      made.some(
+        (c) =>
+          c[1] ===
+          "add referee --launch referee_launch.py --argument serial_port:=/dev/ttyUSB1 --name referee --description Referees --yes",
+      ),
+    show(made.map((c) => c[1])),
+  );
+  const asked_ = script.prompts
+    .slice(-6)
+    .flatMap((one) =>
+      [one.pick, one.placeHolder, one.input, one.prompt].filter(
+        (word) => typeof word === "string",
+      ),
+    );
+  check(
+    "it asks the way, the questions or the defaults, the argument, the name and the description",
+    asked_.some((t) => t.includes("Tick how to run")) &&
+      asked_.some((t) => t.includes("Answer its questions")) &&
+      asked_.some((t) => t.includes("serial_port")) &&
+      asked_.some((t) => t.includes("Add a Service: referee_launch.py")),
+    show(asked_),
+  );
+
+  // The status bar and the reads of the status.
+  await commands.get("rbm.refresh")();
+  const statusReads = calls().filter((c) => c[1].startsWith("status --json"));
+  check(
+    "status is read where the folders of the window are",
+    statusReads.some((c) => c[0] === `${ROOT}/ws`) &&
+      statusReads.every((c) => c[2] === ""),
+    show(statusReads.map((c) => c[0])),
+  );
+  const bar = bars[0];
+  check(
+    "the status bar counts what runs, and opens the view when picked",
+    bar?.text === "$(rocket) RBM 1/1" &&
+      bar.command === "rbm.services.focus" &&
+      bar.shown,
+    `${bar?.text} ${bar?.command}`,
+  );
+
+  // The debug configuration.
+  const configurations = debug.configuration.provider;
+  const offered = configurations.provideDebugConfigurations();
+  check(
+    "a start and a stop for every service are offered to launch.json",
+    offered.length === tree.services().length * 2 &&
+      offered[0].service === "talker" &&
+      offered[1].action === "stop" &&
+      offered.every((one) => one.type === "rbm" && one.request === "launch"),
+    show(offered.map((one) => one.name)),
+  );
+  script.picks.push((list) => list.find((one) => one.label === "driver"));
+  const resolved = await configurations.resolveDebugConfiguration(undefined, {
+    type: "rbm",
+    request: "launch",
+    name: "RBM: Pick a service",
+  });
+  check(
+    "a configuration without a service picks one, and runs in its workspace",
+    resolved.service === "driver" &&
+      resolved.directory === `${ROOT}/ws/src/a` &&
+      resolved.name === "RBM: Pick a service",
+    show(resolved),
+  );
+
+  // A session over the Debug Adaptor Protocol.
+  const adapter = debug.factory.factory.createDebugAdapterDescriptor({
+    configuration: {
+      type: "rbm",
+      request: "launch",
+      service: "talker",
+      name: "Start talker",
+    },
+    id: "s1",
+    workspaceFolder: undefined,
+  }).debugAdapter;
+  // What is said over the protocol of a session, both ways.
+  const talk = (session) => {
+    const to = new PassThrough();
+    const from = new PassThrough();
+    session.setRunAsServer();
+    session.start(from, to);
+    const messages = [];
+    let buffered = Buffer.alloc(0);
+    to.on("data", (chunk) => {
+      buffered = Buffer.concat([buffered, chunk]);
+      for (;;) {
+        const end = buffered.indexOf("\r\n\r\n");
+        if (end < 0) return;
+        const length = Number(
+          /Content-Length: (\d+)/.exec(buffered.slice(0, end).toString())[1],
+        );
+        const body = buffered.slice(end + 4, end + 4 + length);
+        buffered = buffered.subarray(end + 4 + length);
+        messages.push(JSON.parse(body.toString()));
+      }
+    });
+    return {
+      messages,
+      send: (message) =>
+        from.write(
+          `Content-Length: ${Buffer.byteLength(JSON.stringify(message))}\r\n\r\n${JSON.stringify(message)}`,
+        ),
+    };
+  };
+  // What VS Code sends to start a session.
+  const begin = (send) => {
+    send({
+      seq: 1,
+      type: "request",
+      command: "initialize",
+      arguments: {
+        adapterID: "rbm",
+        pathFormat: "path",
+        linesStartAt1: true,
+        columnsStartAt1: true,
+      },
+    });
+    send({ seq: 2, type: "request", command: "launch", arguments: {} });
+    send({
+      seq: 3,
+      type: "request",
+      command: "configurationDone",
+      arguments: {},
+    });
+  };
+  const { messages, send } = talk(adapter);
+  begin(send);
+  check(
+    "initialize is answered",
+    await until(() =>
+      messages.some((m) => m.command === "initialize" && m.success === true),
+    ),
+  );
+  await until(
+    () => messages.filter((m) => m.event === "output").length >= 5,
+    6000,
+  );
+  const said = messages
+    .filter((m) => m.event === "output")
+    .map((m) => m.body.output.trim());
+  check(
+    "the session starts the service and shows what rbm said, then follows the journal",
+    said[0] === "rbm start talker" &&
+      said.includes("the fake rbm did: start talker") &&
+      said.includes(
+        "The journal of talker, followed until the session ends.",
+      ) &&
+      said.some((l) => l.includes("fake journal")),
+    show(said),
+  );
+  check(
+    "the journal starts with the lines the setting says, in the workspace of the service",
+    calls().some(
+      (c) =>
+        c[1] === "logs talker --lines 100" &&
+        c[0] === `${ROOT}/ws` &&
+        c[2].startsWith("askpass"),
+    ),
+    show(calls().filter((c) => c[1].startsWith("logs "))),
+  );
+  send({ seq: 4, type: "request", command: "threads", arguments: {} });
+  send({
+    seq: 5,
+    type: "request",
+    command: "stackTrace",
+    arguments: { threadId: 1 },
+  });
+  check(
+    "threads and stackTrace are answered",
+    await until(() =>
+      ["threads", "stackTrace"].every((c) =>
+        messages.some((m) => m.command === c),
+      ),
+    ),
+  );
+  const threads = messages.find((m) => m.command === "threads");
+  const trace = messages.find((m) => m.command === "stackTrace");
+  check(
+    "the service is the one thread, with no stack",
+    threads.success &&
+      threads.body.threads[0].name === "talker" &&
+      trace.success &&
+      trace.body.totalFrames === 0,
+  );
+  count = calls().length;
+  send({ seq: 6, type: "request", command: "disconnect", arguments: {} });
+  check(
+    "disconnect is answered",
+    await until(() =>
+      messages.some((m) => m.command === "disconnect" && m.success === true),
+    ),
+  );
+  await sleep(600);
+  made = calls().slice(count);
+  check(
+    "the Stop button stops the service",
+    made.some((c) => c[1] === "stop talker"),
+    show(made),
+  );
+  await sleep(600);
+  check(
+    "the journal reader is gone",
+    !process
+      ._getActiveHandles()
+      .some(
+        (one) =>
+          one.exitCode === null &&
+          Array.isArray(one.spawnargs) &&
+          one.spawnargs.includes("logs"),
+      ),
+    show(
+      process
+        ._getActiveHandles()
+        .filter((one) => one.exitCode === null && Array.isArray(one.spawnargs))
+        .map((one) => one.spawnargs.join(" ")),
+    ),
+  );
+
+  // Every service at once: the option of each command, and the journal of them all.
+  count = calls().length;
+  const every = talk(
+    debug.factory.factory.createDebugAdapterDescriptor({
+      configuration: {
+        type: "rbm",
+        request: "launch",
+        service: "--all",
+        action: "stop",
+        name: "Stop all",
+      },
+      id: "s9",
+      workspaceFolder: { uri: ws, name: "ws", index: 0 },
+    }).debugAdapter,
+  );
+  begin(every.send);
+  check(
+    "a session for every service stops them all with the option, in the folder of its launch.json, and ends",
+    (await until(() => every.messages.some((m) => m.event === "terminated"))) &&
+      calls()
+        .slice(count)
+        .some((c) => c[1] === "stop --all" && c[0] === `${ROOT}/ws`),
+    show([
+      every.messages.map((m) => m.command ?? m.event),
+      calls()
+        .slice(count)
+        .map((c) => `${c[0]} ${c[1]}`),
+    ]),
+  );
+
+  // Logs from the command: a session that leaves the service as it is.
+  count = calls().length;
+  await commands.get("rbm.service.logs")(ws.toString(), "talker");
+  check(
+    "Show Service Logs starts a session of the logs that stops nothing",
+    debug.last?.configurationOrCommand?.action === "logs" &&
+      debug.last.configurationOrCommand.stopOnDisconnect === false &&
+      calls().length === count,
+    show(debug.last?.configurationOrCommand),
+  );
+  started.fire({ id: "s2", type: "rbm", configuration: { service: "talker" } });
+  await commands.get("rbm.service.logs")(ws.toString(), "talker");
+  check(
+    "a second session of the same service ends the first",
+    debug.stopped?.id === "s2",
+    show(debug.stopped?.id),
+  );
+  terminated.fire({
+    id: "s2",
+    type: "rbm",
+    configuration: { service: "talker" },
+  });
+  await sleep(200);
+  started.fire({ id: "s3", type: "rbm", configuration: { service: "talker" } });
+  await commands.get("rbm.service.logs")(ws.toString(), "talker");
+  check(
+    "one that never says it ended is not waited for past its patience: it went already here",
+    debug.stopped?.id === "s3",
+    show(debug.stopped?.id),
+  );
+
+  // An old rbm: no --json.
+  workspace.getConfiguration("rbm").update("binaryPath", `${ROOT}/bin/rbm-old`);
+  check(
+    "the old rbm is found",
+    await until(
+      () =>
+        context["rbm.installed"] === true &&
+        calls().filter((c) => c[1] === "--version").length >= 2,
+    ),
+  );
+  await until(
+    () => tree.getChildren().some((one) => one.kind === "notice"),
+    8000,
+  );
+  items = tree.getChildren();
+  const notice = tree.getTreeItem(items[0]);
+  check(
+    "an rbm without --json is said by a row at the top that points at the installer",
+    items[0]?.kind === "notice" &&
+      notice.command.command === "rbm.install" &&
+      notice.tooltip.includes("older") &&
+      items[1]?.kind === "workspace",
+    show(items.map((one) => one.kind)),
+  );
+  count = calls().length;
+  await commands.get("rbm.service.start")(ws.toString(), "talker");
+  check(
+    "status is not read from an rbm without --json, and a command still runs",
+    calls()
+      .slice(count)
+      .some((c) => c[1] === "start talker") &&
+      !calls()
+        .slice(count)
+        .some((c) => c[1] === "status --json"),
+    show(calls().slice(count)),
+  );
+  check(
+    "the status bar says so and points at the installer",
+    bar?.text === "$(warning) RBM" && bar.command === "rbm.install",
+    `${bar?.text} ${bar?.command}`,
+  );
+  const lensesOld = vscode.providers.lenses.provider.provideCodeLenses(doc);
+  check(
+    "no buttons above the file but the installer's",
+    show(lensesOld.map((one) => one.command.title)) ===
+      show(["$(cloud-download) Install rbm"]),
+    show(lensesOld.map((one) => one.command.title)),
+  );
+  count = calls().length;
+  await commands.get("rbm.add")(doc.uri.toString());
+  check(
+    "the wizard says what the old rbm lacks",
+    calls()
+      .slice(count)
+      .some((c) => c[1] === "add --list") &&
+      script.prompts.at(-1).message.includes("rbm add --list did not do"),
+    show(script.prompts.at(-1)),
+  );
+
+  // No rbm at all.
+  workspace.getConfiguration("rbm").update("binaryPath", `${ROOT}/bin/none`);
+  check(
+    "without rbm the window knows",
+    await until(() => context["rbm.installed"] === false, 8000),
+  );
+  await until(
+    () => tree.getChildren().every((one) => one.kind !== "notice"),
+    8000,
+  );
+  check(
+    "the family is still read from the files",
+    tree.getChildren().length === 1 &&
+      tree.getChildren()[0].kind === "workspace",
+    show(tree.getChildren().map((one) => one.kind)),
+  );
+  check("the status bar hides", bar?.shown === false, show(bar));
+  count = calls().length;
+  await commands.get("rbm.service.start")(ws.toString(), "talker");
+  check(
+    "a command offers the installer and runs nothing",
+    calls().length === count &&
+      script.prompts.at(-1).words.includes("Install rbm"),
+    show(script.prompts.at(-1)),
+  );
+  script.buttons.push((words) => words[0]);
+  count = calls().length;
+  await commands.get("rbm.service.start")(ws.toString(), "talker");
+  await sleep(300);
+  check(
+    "picking Install rbm runs the installer command, which fetches nothing here",
+    script.prompts.some(
+      (one) =>
+        one.kind === "error" && one.message.includes("could not be fetched"),
+    ),
+    show(script.prompts.slice(-2)),
+  );
+
+  // rbm init for a folder without a file, with rbm back.
+  workspace.getConfiguration("rbm").update("binaryPath", `${ROOT}/bin/rbm`);
+  check(
+    "rbm is back",
+    await until(() => context["rbm.installed"] === true, 8000),
+  );
+  harness.folders = [
+    { uri: ws, name: "ws", index: 0 },
+    { uri: Uri.file(`${ROOT}/ws2`), name: "ws2", index: 1 },
+  ];
+  await commands.get("rbm.refresh")();
+  script.picks.push((list) => list[0]);
+  count = calls().length;
+  await commands.get("rbm.init")();
+  made = calls().slice(count);
+  check(
+    "rbm init runs in the folder that has no rbm.toml above it, for the one picked",
+    made.some((c) => c[1] === "init" && c[0] === `${ROOT}/ws2`),
+    show(made),
+  );
+  check(
+    "the one in a workspace already is said, not asked",
+    script.prompts.some((one) =>
+      one.message?.startsWith(`${ROOT}/ws is in the workspace of`),
+    ),
+    show(script.prompts.slice(-2)),
+  );
+
+  // What the window shows of a family that cannot be read.
+  fs.writeFileSync(`${ROOT}/ws/rbm.toml`, "submodules = [");
+  await tree.build();
+  items = tree.getChildren();
+  check(
+    "a root the files cannot make a family of is not thrown: the rows say what can be read",
+    Array.isArray(items),
+    show(items.map((one) => one.kind)),
+  );
+  fs.writeFileSync(
+    `${ROOT}/ws/rbm.toml`,
+    'submodules = ["src/a", "../elsewhere"]\n',
+  );
+  await tree.build();
+  items = tree.getChildren();
+  check(
+    "a registration that is not below is refused by the checker, and the root is said unreadable",
+    items.length >= 1 &&
+      items[0].kind === "workspace" &&
+      tree.getTreeItem(items[0]).description.includes("cannot be read"),
+    show(items.map((one) => tree.getTreeItem(one).description)),
+  );
+
+  // The extension goes: what it made of this machine goes.
+  for (const one of subscriptions) one.dispose?.();
+  check(
+    "when the extension goes, the helper goes",
+    helpers.every((name) => !fs.existsSync(path.join(tmpdir(), name))),
+    show(helpers),
+  );
+} catch (error) {
+  check(
+    "the harness ran to its end",
+    false,
+    String(error.stack).split("\n").slice(0, 8).join("\n"),
+  );
+}
+
+for (const one of results)
+  console.log(
+    `${one.ok ? "PASS" : "FAIL"}  ${one.name}${one.ok ? "" : `\n      ${one.detail}`}`,
+  );
+const failed = results.filter((one) => !one.ok).length;
+console.log(`\n${results.length - failed} of ${results.length} checks pass`);
+process.exit(failed === 0 ? 0 : 1);
