@@ -2,7 +2,7 @@
   "name": "vscode-rbm",
   "displayName": "vscode-rbm",
   "description": "RBM Config files and ROS Boot Manager services, in VS Code and over Remote-SSH",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "unnc-aim",
   "license": "Apache-2.0",
   "icon": "assets/icons/rbm.png",
