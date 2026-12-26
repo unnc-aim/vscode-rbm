@@ -9,6 +9,7 @@
  *
  *   pnpm run build && pnpm run harness
  */
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import Module from "node:module";
@@ -23,6 +24,10 @@ const ROOT = fs.mkdtempSync(path.join(tmpdir(), "rbm-harness-"));
 if (!process.env.RBM_HARNESS_KEEP)
   process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 const LOG = `${ROOT}/calls.log`;
+// The marker of `scripts/dev.sh` is written under the configuration directory
+// of the user (`src/dev/reload.ts`): a run of the harness keeps it to itself,
+// where no window of the user's would see it.
+process.env.XDG_CONFIG_HOME = `${ROOT}/config`;
 const manifest = JSON.parse(fs.readFileSync(`${REPO}/package.json`, "utf8"));
 
 // --- the workspaces of the window, written anew
@@ -611,6 +616,8 @@ const window = {
 const commands = new Map();
 const unbound = [];
 const context = {};
+// What the window is asked to do on its own, as reloading is: nothing runs here.
+const workbench = [];
 const started = new Emitter();
 const terminated = new Emitter();
 const debug = {
@@ -713,6 +720,10 @@ const vscode = {
     async executeCommand(id, ...args) {
       if (id === "setContext") {
         context[args[0]] = args[1];
+        return;
+      }
+      if (id.startsWith("workbench.")) {
+        workbench.push(id);
         return;
       }
       if (!commands.has(id)) throw new Error(`no command ${id}`);
@@ -1825,6 +1836,30 @@ try {
       tree.getTreeItem(items[0]).description.includes("cannot be read"),
     show(items.map((one) => tree.getTreeItem(one).description)),
   );
+
+  // `scripts/dev.sh` writes the marker after installing a build: the running one takes it.
+  const marker = path.join(ROOT, "config", "vscode-rbm", "dev-reload");
+  const manifestHash = createHash("sha256")
+    .update(fs.readFileSync(`${REPO}/package.json`))
+    .digest("hex");
+  fs.mkdirSync(path.dirname(marker), { recursive: true });
+  fs.writeFileSync(marker, manifestHash);
+  check(
+    "a marker that names the manifest of this build restarts the extension host",
+    (await until(() => workbench.length === 1)) &&
+      workbench[0] === "workbench.action.restartExtensionHost",
+    workbench.join(" "),
+  );
+  // Written later than any filesystem keeps its times apart: two seconds is what the extension waits.
+  await sleep(2100);
+  fs.writeFileSync(marker, "another build");
+  check(
+    "a marker of another build reloads the window",
+    (await until(() => workbench.length === 2)) &&
+      workbench[1] === "workbench.action.reloadWindow",
+    workbench.join(" "),
+  );
+  fs.rmSync(marker);
 
   // The extension goes: what it made of this machine goes.
   for (const one of subscriptions) one.dispose?.();

@@ -1,0 +1,70 @@
+name: CI
+
+# The checks of every change: on a pull request, and on a push to main. The
+# paths are not filtered: prettier checks the documentation and the workflows
+# too, and what is red here is what the Release workflow stops on.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # A newer push to a pull request ends its older run; a run on main runs to its end.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Typecheck, lint, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      # pnpm version comes from package.json `packageManager`: a `version`
+      # input here conflicts with it (ERR_PNPM_BAD_PM_VERSION).
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      # Every file, the documentation and the workflows among them.
+      - name: Format
+        run: pnpm format:check
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+      # The bundle against a stand-in for VS Code and for rbm: no service is
+      # touched.
+      - name: Harness
+        run: pnpm harness
+
+      - name: Shell scripts
+        run: shellcheck scripts/*.sh test/*.sh
+
+      # scripts/dev.sh against stand-ins for VS Code and ssh; it packages the
+      # tree first.
+      - name: The dev script
+        run: pnpm test:scripts

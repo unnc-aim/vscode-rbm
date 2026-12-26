@@ -21,6 +21,7 @@ import { Session } from "./debug/adapter.ts";
 import { Configurations, directoryOf } from "./debug/configs.ts";
 import { launchOf, TYPE } from "./debug/launch.ts";
 import { followSessions } from "./debug/sessions.ts";
+import { Reload } from "./dev/reload.ts";
 import { Lenses } from "./providers/codelens.ts";
 import { Completion, TRIGGERS } from "./providers/completion.ts";
 import { Diagnostics } from "./providers/diagnostics.ts";
@@ -204,6 +205,19 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     tree.onDidChangeVisibility(pace),
     ...followSessions(),
+    // `scripts/dev.sh` writes the marker after installing a build over this one.
+    new Reload(context.extensionPath, (what) => {
+      log.info(
+        what === "restart"
+          ? "a new build was installed: restarting the extension host"
+          : "a new build was installed: reloading the window",
+      );
+      void vscode.commands.executeCommand(
+        what === "restart"
+          ? "workbench.action.restartExtensionHost"
+          : "workbench.action.reloadWindow",
+      );
+    }),
     vscode.workspace.onDidChangeConfiguration((change) => {
       if (change.affectsConfiguration("rbm.binaryPath")) void binary.refresh();
       if (

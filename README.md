@@ -176,13 +176,18 @@ pnpm install
 pnpm run build        # dist/extension.js, bundled; F5 in VS Code runs the extension host on it
 pnpm test             # the unit tests, from the sources, with the test runner of node
 pnpm run harness      # the bundle against a stand-in for VS Code and for rbm
+pnpm run test:scripts # the dev script below against stand-ins for VS Code and ssh
 pnpm run typecheck
 pnpm run lint
 pnpm run format
 pnpm run package      # the .vsix
 ```
 
+To try a change, `scripts/dev.sh` packages the extension, installs it where the extension runs, on this machine or on a host over ssh (`scripts/dev.sh host HOST`), and has every open window take the new build.
+
 The unit tests cover what reads a file, what checks it, what formats it and what reads the JSON of `rbm`. The harness (`test/harness.mjs`) loads the bundle with a stand-in for the `vscode` module and a stand-in for the `rbm` CLI (`test/rbm-fake.sh`): the commands as VS Code calls them, the rows of the tree, the providers on a document, the password of sudo, the wizard, and a session over the Debug Adapter Protocol. It writes its workspaces in a directory of the system's own and removes it; no service is touched. What only the window can show (the menus, the buttons above the lines, the boxes) is to be tried in VS Code itself.
+
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) has the dev loop, the tests, the packaging, the CI and the publishing; [CONTRIBUTING.md](CONTRIBUTING.md) the conventions.
 
 ## License
 

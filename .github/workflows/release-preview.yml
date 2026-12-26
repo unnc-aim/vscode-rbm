@@ -1,0 +1,179 @@
+name: Release Preview
+
+# A pre-release from every push to develop that changes what ships. The run:
+# the checks → the next version (the latest tag, its last number up by one) →
+# package.json bumped in a commit that belongs to no branch; only its tag is
+# pushed → a GitHub pre-release with the commits since the latest tag → the
+# Visual Studio Marketplace, as a pre-release.
+#
+# A preview spends its number: a release takes a number that no tag has.
+# OpenVSX is left out. The release commit that the Release workflow brings
+# from main starts no preview of its own.
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - "src/**"
+      - "syntaxes/**"
+      - "language-configuration.json"
+      - "assets/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "esbuild.mjs"
+      - ".vscodeignore"
+      - ".github/workflows/release-preview.yml"
+
+permissions:
+  contents: write # the tag and the GitHub pre-release
+
+concurrency:
+  group: release-preview
+  cancel-in-progress: false # never interrupt a publish in flight
+
+# bash with pipefail for every script below; the default shell has none.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  preview:
+    name: Build and publish a pre-release
+    # The release commit that came from main is no change of its own.
+    if: ${{ !startsWith(github.event.head_commit.message, 'chore(release)') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history, and the tags
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+      - name: Harness
+        run: pnpm harness
+
+      - name: Compute the next version
+        id: version
+        run: |
+          set -euo pipefail
+          git fetch --tags --force origin
+          pkg_version=$(node -p "require('./package.json').version")
+          latest=$({ echo "$pkg_version"; git tag --list 'v*' | sed 's/^v//'; } \
+            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          IFS='.' read -r major minor patch <<< "$latest"
+          patch=$((patch + 1))
+          # A number that a tag has was a preview or a release: on to the next.
+          while git rev-parse -q --verify "refs/tags/v$major.$minor.$patch" >/dev/null; do
+            patch=$((patch + 1))
+          done
+          next="$major.$minor.$patch"
+          # The commits of the notes: since the latest tag, or all of them.
+          if git rev-parse -q --verify "refs/tags/v$latest" >/dev/null; then
+            range="v$latest..HEAD"
+          else
+            range=""
+          fi
+          {
+            echo "version=$next"
+            echo "tag=v$next"
+            echo "range=$range"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Bump, commit, tag, push the tag
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::$TAG was taken while this run was on. Push again, or run the workflow again."
+            exit 1
+          fi
+          pnpm version "$VERSION" --no-git-tag-version
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json
+          git commit -m "chore(release): $TAG [skip ci]"
+          # HEAD belongs to no branch after a push: develop stays where it is,
+          # and only the tag is pushed.
+          git tag "$TAG"
+          git push origin "refs/tags/$TAG"
+
+      - name: Release notes
+        id: notes
+        env:
+          RANGE: ${{ steps.version.outputs.range }}
+        run: |
+          {
+            echo "notes<<EOF"
+            if [ -n "$RANGE" ]; then
+              git log "$RANGE" --pretty=format:"- %s" --no-merges | grep -v "^- chore(release)" || true
+            else
+              git log --pretty=format:"- %s" --no-merges | grep -v "^- chore(release)" || true
+            fi
+            echo
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Package the extension
+        run: pnpm exec vsce package --pre-release
+
+      - name: GitHub pre-release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.tag }}
+          files: vscode-rbm-${{ steps.version.outputs.version }}.vsix
+          prerelease: true
+          generate_release_notes: false
+          body: ${{ steps.notes.outputs.notes }}
+
+      # A preview is published to the Marketplace only where the token is
+      # there: this runs on every push, with nobody to tell.
+      - name: Is the Marketplace token there
+        id: token
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          if [ -n "$VSCE_PAT" ]; then
+            echo "there=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "there=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish to the Visual Studio Marketplace
+        if: steps.token.outputs.there == 'true'
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: pnpm exec vsce publish --pre-release -p "$VSCE_PAT"
+
+      - name: Not published to the Marketplace
+        if: steps.token.outputs.there != 'true'
+        run: |
+          echo "::warning::not published to the Marketplace: the secret VSCE_PAT is empty"
+          echo "The pre-release is on GitHub alone: the secret VSCE_PAT is empty." >> "$GITHUB_STEP_SUMMARY"

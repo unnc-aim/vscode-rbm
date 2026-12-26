@@ -1,0 +1,190 @@
+name: Release
+
+# Actions → Release → Run workflow: a version (0.1.1) and whether it is a
+# pre-release. Run it on main.
+#
+# The run: the checks → the version in package.json → one release commit and
+# its tag (v<version>), pushed → the .vsix → a GitHub Release → the Visual
+# Studio Marketplace, and OpenVSX unless it is a pre-release.
+#
+# Two secrets are needed (Settings → Secrets and variables → Actions):
+#   VSCE_PAT  a personal access token of the Visual Studio Marketplace
+#   OVSX_PAT  an access token of OpenVSX
+# The run stops before anything is written while one of them is empty.
+# docs/RELEASE.md says what else is needed, once, before the first release.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version, like 0.1.1"
+        required: true
+        type: string
+      beta:
+        description: "pre-release"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: write # the release commit, the tag, the GitHub Release
+
+concurrency:
+  group: release
+  cancel-in-progress: false # never interrupt a publish in flight
+
+# bash with pipefail for every script below; the default shell has none.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history, and the tags
+
+      # First of all: nothing is committed or tagged while a token is missing.
+      - name: The secrets are there
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          missing=""
+          for name in VSCE_PAT OVSX_PAT; do
+            if [ -z "${!name}" ]; then
+              echo "::error::the secret $name is empty"
+              missing="$missing $name"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "Set them under Settings → Secrets and variables → Actions. docs/RELEASE.md says how they are made."
+            exit 1
+          fi
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+      - name: Harness
+        run: pnpm harness
+
+      # Three numbers, and nothing else: a pre-release is the same kind of
+      # version with the box ticked, so a tag and a version always agree.
+      - name: Resolve the version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BETA: ${{ inputs.beta }}
+        run: |
+          semver="${INPUT_VERSION#v}"
+          if [[ ! "$semver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::not a version: $INPUT_VERSION. Three numbers, like 0.1.1."
+            exit 1
+          fi
+          if [ "$INPUT_BETA" = "true" ]; then prerelease=true; else prerelease=false; fi
+          {
+            echo "semver=$semver"
+            echo "tag=v$semver"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Bump, commit, tag, push
+        env:
+          SEMVER: ${{ steps.version.outputs.semver }}
+          TAG: ${{ steps.version.outputs.tag }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # A tag that is there was a preview or a release: its number is spent.
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::$TAG exists already. A version is released once: take the next number."
+            exit 1
+          fi
+          pnpm version "$SEMVER" --no-git-tag-version
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branch="${GITHUB_REF#refs/heads/}"
+          git add package.json
+          git commit -m "chore(release): $TAG"
+          git tag "$TAG"
+          git push origin "HEAD:$branch" "$TAG"
+
+      # A push made with GITHUB_TOKEN fires no event, so sync-develop.yml
+      # stays asleep after a release: develop is brought level here.
+      - name: Fast-forward develop to main
+        if: github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          git fetch origin develop || true
+          if ! git show-ref --verify --quiet refs/remotes/origin/develop; then
+            git push origin HEAD:develop
+          elif git merge-base --is-ancestor origin/develop HEAD; then
+            git push origin HEAD:develop
+          else
+            # Everything is published by now. A develop that is ahead of main
+            # is merged by hand: a release does not write over it.
+            echo "::warning::develop has commits that main lacks: sync it by hand"
+          fi
+
+      # vscode-rbm-<version>.vsix, as `pnpm run package` makes it.
+      - name: Package the extension
+        env:
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          if [ "$PRERELEASE" = "true" ]; then
+            pnpm exec vsce package --pre-release
+          else
+            pnpm exec vsce package
+          fi
+
+      - name: GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.tag }}
+          files: vscode-rbm-${{ steps.version.outputs.semver }}.vsix
+          prerelease: ${{ steps.version.outputs.prerelease }}
+          generate_release_notes: true
+
+      - name: Publish to the Visual Studio Marketplace
+        env:
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          if [ "$PRERELEASE" = "true" ]; then
+            pnpm exec vsce publish --pre-release -p "$VSCE_PAT"
+          else
+            pnpm exec vsce publish -p "$VSCE_PAT"
+          fi
+
+      # A pre-release goes to the Marketplace alone: OpenVSX gets a release only.
+      - name: Publish to OpenVSX
+        if: steps.version.outputs.prerelease != 'true'
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: pnpm dlx ovsx publish "vscode-rbm-${{ steps.version.outputs.semver }}.vsix" -p "$OVSX_PAT"

@@ -636,6 +636,7 @@
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"src/test/unit/*.test.ts\"",
+    "test:scripts": "bash test/scripts.sh",
     "harness": "node test/harness.mjs",
     "lint": "eslint .",
     "format": "prettier --write .",
