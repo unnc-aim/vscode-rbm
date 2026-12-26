@@ -81,14 +81,7 @@ export class Lenses implements vscode.CodeLensProvider {
           "$(cloud-upload) Apply",
           "rbm.services.apply",
           [],
-          "rbm apply: write the unit files, start the services, enable them on boot",
-        ),
-        lens(
-          0,
-          "$(refresh) Update",
-          "rbm.services.update",
-          [],
-          "rbm update: stop the services, drop what the file no longer has, start the rest",
+          "rbm apply: write the unit files, start the services, enable them on boot, restart those whose file changed",
         ),
         lens(
           0,

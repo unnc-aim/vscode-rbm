@@ -143,7 +143,6 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("rbm.service.enable", services.enable),
     vscode.commands.registerCommand("rbm.service.disable", services.disable),
     vscode.commands.registerCommand("rbm.services.apply", spaces.apply),
-    vscode.commands.registerCommand("rbm.services.update", spaces.update),
     vscode.commands.registerCommand(
       "rbm.services.writeUnits",
       spaces.writeUnits,

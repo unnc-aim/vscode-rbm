@@ -133,7 +133,7 @@ JSON
       echo "the fake rbm says: $*"
     fi
     ;;
-  "apply" | "update" | "install" | "uninstall" | "prune" | "enable "* | "disable "* | "init" | "submodule "* | "add "* | "set "* | "build")
+  "apply" | "install" | "uninstall" | "prune" | "enable "* | "disable "* | "init" | "submodule "* | "add "* | "set "* | "build")
     case "$*" in apply) root || exit $? ;; esac
     echo "the fake rbm did: $*"
     ;;

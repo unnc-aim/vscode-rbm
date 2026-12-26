@@ -91,7 +91,7 @@
         "rbm.codeLens.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Show the buttons above services and settings in rbm.toml: start, stop, restart and logs; add an environment variable or a service; apply, update, build and status."
+          "description": "Show the buttons above services and settings in rbm.toml: start, stop, restart and logs; add an environment variable or a service; apply, build and status."
         },
         "rbm.format.align": {
           "type": "boolean",
@@ -158,11 +158,6 @@
         "command": "rbm.services.apply",
         "title": "Apply: Write Units, Start, Enable",
         "icon": "$(cloud-upload)"
-      },
-      {
-        "command": "rbm.services.update",
-        "title": "Update: Stop, Drop What Is Gone, Start",
-        "icon": "$(refresh)"
       },
       {
         "command": "rbm.services.writeUnits",
@@ -284,10 +279,6 @@
           "when": "rbm.workspace"
         },
         {
-          "command": "rbm.services.update",
-          "when": "rbm.workspace"
-        },
-        {
           "command": "rbm.services.writeUnits",
           "when": "rbm.workspace"
         },
@@ -343,19 +334,14 @@
           "group": "rbm@1"
         },
         {
-          "command": "rbm.services.update",
+          "command": "rbm.add",
           "when": "editorLangId == rbm && rbm.installed",
           "group": "rbm@2"
         },
         {
-          "command": "rbm.add",
-          "when": "editorLangId == rbm && rbm.installed",
-          "group": "rbm@3"
-        },
-        {
           "command": "rbm.environment.add",
           "when": "editorLangId == rbm",
-          "group": "rbm@4"
+          "group": "rbm@3"
         }
       ],
       "view/title": [
@@ -380,29 +366,24 @@
           "group": "navigation@9"
         },
         {
-          "command": "rbm.services.update",
+          "command": "rbm.services.build",
           "when": "view == rbm.services",
           "group": "1_run@1"
         },
         {
-          "command": "rbm.services.build",
+          "command": "rbm.services.writeUnits",
           "when": "view == rbm.services",
           "group": "1_run@2"
         },
         {
-          "command": "rbm.services.writeUnits",
+          "command": "rbm.services.uninstall",
           "when": "view == rbm.services",
           "group": "1_run@3"
         },
         {
-          "command": "rbm.services.uninstall",
-          "when": "view == rbm.services",
-          "group": "1_run@4"
-        },
-        {
           "command": "rbm.services.prune",
           "when": "view == rbm.services",
-          "group": "1_run@5"
+          "group": "1_run@4"
         },
         {
           "command": "rbm.submodule.add",
@@ -487,14 +468,9 @@
           "group": "2_workspace@1"
         },
         {
-          "command": "rbm.services.update",
-          "when": "view == rbm.services && viewItem =~ /workspace/",
-          "group": "2_workspace@2"
-        },
-        {
           "command": "rbm.services.build",
           "when": "view == rbm.services && viewItem =~ /workspace/",
-          "group": "2_workspace@3"
+          "group": "2_workspace@2"
         },
         {
           "command": "rbm.submodule.registerHere",

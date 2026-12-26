@@ -860,7 +860,6 @@ try {
         "rbm.services.focus",
         "rbm.install",
         "rbm.services.apply",
-        "rbm.services.update",
         "rbm.services.build",
         "rbm.add",
       ].every((id) => id === "rbm.services.focus" || registered.includes(id)),
@@ -1320,7 +1319,6 @@ try {
     show(titles) ===
       show([
         "$(cloud-upload) Apply",
-        "$(refresh) Update",
         "$(tools) Build",
         "$(list-tree) Status",
         "$(add) Service",
@@ -1335,12 +1333,12 @@ try {
   );
   check(
     "a button names the file and the service",
-    lenses[5].command.command === "rbm.service.start" &&
-      lenses[5].command.arguments[1] === "talker" &&
-      lenses[9].command.arguments[0] === doc.uri.toString() &&
-      lenses[9].command.arguments[1] ===
+    lenses[4].command.command === "rbm.service.start" &&
+      lenses[4].command.arguments[1] === "talker" &&
+      lenses[8].command.arguments[0] === doc.uri.toString() &&
+      lenses[8].command.arguments[1] ===
         `service@${lineOf('name = "talker"')}` &&
-      lenses[9].range.start.line === lineOf('name = "talker"'),
+      lenses[8].range.start.line === lineOf('name = "talker"'),
     show(lenses.slice(5).map((one) => one.command.arguments)),
   );
 
@@ -1348,7 +1346,7 @@ try {
   script.inputs.push("ROS_DOMAIN_ID", "7");
   await commands.get("rbm.environment.add")(
     doc.uri.toString(),
-    lenses[9].command.arguments[1],
+    lenses[8].command.arguments[1],
   );
   check(
     "a variable goes into the inline table of the service, as TOML writes an integer",

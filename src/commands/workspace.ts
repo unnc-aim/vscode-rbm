@@ -1,6 +1,6 @@
 /**
- * What is done to a workspace: its services applied, updated, written out,
- * taken away, built, and what is left of files that are gone pruned.
+ * What is done to a workspace: its services applied, written out, taken
+ * away, built, and what is left of files that are gone pruned.
  */
 
 import * as vscode from "vscode";
@@ -28,10 +28,8 @@ export class WorkspaceCommands {
     this.run(
       args,
       "apply",
-      "Applied the services: unit files written, started and enabled on boot",
+      "Applied the services: unit files written, the services started, enabled on boot and restarted where their file changed",
     );
-  update = (...args: unknown[]): Promise<void> =>
-    this.run(args, "update", "Updated the services");
   writeUnits = (...args: unknown[]): Promise<void> =>
     this.run(args, "install", "Wrote the unit files");
 
