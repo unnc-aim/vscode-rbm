@@ -1,113 +1,73 @@
-# vscode-rbm
+# RBM: ROS Boot Manager
 
-**RBM Config** files for VS Code: the `rbm.toml` of [rbm](https://github.com/unnc-aim/rbm), the ROS Boot Manager, as a language of its own, and the `rbm` CLI at hand for it, in this window and over Remote-SSH on the server where the services run.
-
-The extension runs the `rbm` CLI; it does not ship it. Where the machine has no `rbm`, it installs it: the installer of the rbm repository, for the whole system, with the password asked for in a box when `sudo` needs one.
-
-## Requirements
-
-- VS Code 1.100 or newer.
-- An `rbm` that takes `--json` in `status`, `--list` and `--yes` in `add`. These are on the `develop` branch of the rbm repository; the release 0.1.0 does not have them. `rbm status --help` says whether the one on the machine does.
-- Linux with systemd, as rbm needs: the machine the extension host runs on, which over Remote-SSH is the server.
-
-Without `--json`, a command of the plain list still runs from the Command Palette; the view and the status bar show no state and say what is missing, and the buttons above the file are not shown.
+[rbm](https://github.com/unnc-aim/rbm), the ROS Boot Manager, in VS Code: `rbm.toml` as a language of its own, and the `rbm` CLI at hand for it, in this window and over Remote-SSH on the server where the services run.
 
 ## Install
 
-The extension is not published. Package it and install the file:
+The extension is on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=unnc-aim.vscode-rbm), as `unnc-aim.vscode-rbm`: search for `RBM` in the Extensions view, or run:
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm run package
-code --install-extension vscode-rbm-0.1.0.vsix
+code --install-extension unnc-aim.vscode-rbm
 ```
 
-Over Remote-SSH, do this on the server, with the `code` of the server, or pick **Extensions: Install from VSIX…** in the window of the remote. The extension runs where the extension host is (`extensionKind: workspace`), so `rbm` is looked for, and installed, on the machine the services run on.
+It takes VS Code 1.100 or newer and Linux with systemd. The extension runs the `rbm` CLI and does not ship it: where the machine has none, it installs it, with the password asked for in a box when `sudo` needs one. Over Remote-SSH it runs on the server, where the services do.
 
 ## The file
 
 An `rbm.toml` opens as **RBM Config**.
 
-- Highlighting, brackets, comments with <kbd>Ctrl</kbd>+<kbd>/</kbd>, and a file icon of its own.
-- The Outline and the breadcrumbs: the tables, and under them their settings; a service is shown by its name. Comment lines in a run fold, and so does a setting written on several lines.
-- Completion of what can be written where the cursor is: the tables, the settings a table takes, the values a setting takes (the restart policy, `start` and `stop`, the names of the services where one is required, the scripts there are to source), and variable names of the environment.
-- Diagnostics: what rbm refuses a file by, in the words of rbm, underlined where rbm points: a setting no table takes, one of the wrong kind, a service without a name, a name that is not one for a unit, a key written twice. All of it at once, where rbm stops at the first. The words of a syntax error of TOML itself come from the TOML parser of the extension and can differ from those of rbm.
-- Hover: what a setting means and what rbm does with it, a variable's value and the one it inherits, the command of a service a `requires` names.
-- Formatting, with <kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>: the `=` of settings that stand next to each other in one column, and the comments at the end of those lines in one column too. Nothing else moves: an array, a string or an inline table on several lines, a comment, the order of the settings and the blank lines stay as they are written.
-
-Buttons above the lines (CodeLens), each running `rbm` for this file:
+- Highlighting, brackets, comments with <kbd>Ctrl</kbd>+<kbd>/</kbd>, a file icon of its own, the Outline and the breadcrumbs.
+- Completion of what can be written where the cursor is: the tables, the settings a table takes, the values a setting takes, the names of the services and of the scripts there are to source.
+- Diagnostics of what rbm refuses a file by, in the words of rbm and underlined where rbm points; all of it at once.
+- Hover: what a setting means, the value of a variable and where it inherits it from, the command of a service.
+- Formatting, with <kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>: the `=` of adjacent settings in one column, the comments at the end of them too. Nothing else moves.
+- Buttons above the lines, each running `rbm` for this file:
 
 | Above           | Buttons                                         |
 | --------------- | ----------------------------------------------- |
-| The first line  | Apply, Update, Build, Status, and `+ Service`   |
+| The first line  | Apply, Build, Status, and `+ Service`           |
 | A service       | Start, Stop, Restart, Logs, and `+ Environment` |
 | The `[default]` | `+ Environment`                                 |
 
-Start, Stop and Restart are the commands of rbm; Logs follows the journal of the service in a debug session.
+**Add Environment Variable** asks for the name and the value, and writes it where the file keeps its variables, in an inline table or on a dotted line, as TOML writes that type. Nothing else in the file moves.
 
 ## Commands
 
-All of them are in the Command Palette. Most ask which workspace or which service when the active editor does not say.
+All of them are in the Command Palette; most ask which workspace or which service when the editor does not say.
 
-| Command                                         | What it does                                                                                                                                                                                                                                                                                                                                                                   |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Add Service from a Package…**                 | A wizard on what `rbm add --list` offers: a package of the workspace, or one from outside it, then how to run it (a launch file or an executable, several ways ticked at once), its name and description, and its arguments answered or left at their defaults. Then `rbm add` writes the file. The workspace has to be built with colcon first for its packages to be listed. |
-| **Add Environment Variable**                    | Asks the name and the value, and writes the file itself: into the `environment` inline table that is there, or on a dotted line when the file writes its variables so. Nothing else in the file moves.                                                                                                                                                                         |
-| **Start / Stop / Restart / Show Service Logs**  | `rbm start`, `rbm stop`, `rbm restart`; the logs are followed in a debug session.                                                                                                                                                                                                                                                                                              |
-| **Enable / Disable Service on Boot**            | `rbm enable`, `rbm disable`.                                                                                                                                                                                                                                                                                                                                                   |
-| **Apply: Write Units, Start, Enable**           | `rbm apply`.                                                                                                                                                                                                                                                                                                                                                                   |
-| **Update: Stop, Drop What Is Gone, Start**      | `rbm update`.                                                                                                                                                                                                                                                                                                                                                                  |
-| **Write Unit Files (rbm install)**              | `rbm install`: the units are written, nothing is started.                                                                                                                                                                                                                                                                                                                      |
-| **Uninstall Services**                          | `rbm uninstall`, after a question.                                                                                                                                                                                                                                                                                                                                             |
-| **Build with colcon**                           | `rbm build`.                                                                                                                                                                                                                                                                                                                                                                   |
-| **Prune the Units Whose rbm.toml Is Gone**      | `rbm prune`, after a question.                                                                                                                                                                                                                                                                                                                                                 |
-| **Create rbm.toml (rbm init)**                  | `rbm init` in a folder of the window that has no `rbm.toml` at or above it.                                                                                                                                                                                                                                                                                                    |
-| **Register Submodule… / Unregister Submodule…** | `rbm submodule add` and `rbm submodule remove`: the directories below a workspace that have an `rbm.toml` of their own, in the list of the file above or out of it. Nothing is uninstalled.                                                                                                                                                                                    |
-| **Set ROS DDS Variables (rbm set)**             | `rbm set`: `ROS_DOMAIN_ID`, `RMW_IMPLEMENTATION` or `ROS_LOCALHOST_ONLY`, written into the startup files of the shell.                                                                                                                                                                                                                                                         |
-| **Install the rbm CLI on This Machine**         | See below.                                                                                                                                                                                                                                                                                                                                                                     |
-| **Refresh**                                     | Reads the files and the state of the services again.                                                                                                                                                                                                                                                                                                                           |
-| **Open rbm.toml**, **Show Output**              | The file of a workspace, on the line of a service; the log of every `rbm` command of this window.                                                                                                                                                                                                                                                                              |
+| Command                                         | What it does                                                                                                                                      |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Apply: Write Units, Start, Enable**           | `rbm apply`: the unit files are written, the services started and enabled on boot, and those whose file changed restarted.                        |
+| **Write Unit Files (rbm install)**              | `rbm install`: the units are written, nothing is started.                                                                                         |
+| **Start / Stop / Restart / Show Service Logs**  | `rbm start`, `rbm stop`, `rbm restart`. Logs shows the last lines of the journal in a debug session and follows it; the service is left as it is. |
+| **Enable / Disable Service on Boot**            | `rbm enable`, `rbm disable`.                                                                                                                      |
+| **Uninstall Services**                          | `rbm uninstall`, after a question.                                                                                                                |
+| **Prune the Units Whose rbm.toml Is Gone**      | `rbm prune`, after a question.                                                                                                                    |
+| **Add Service from a Package…**                 | A wizard over what `rbm add --list` offers; the workspace has to be built with colcon first.                                                      |
+| **Add Environment Variable**                    | See above.                                                                                                                                        |
+| **Create rbm.toml (rbm init)**                  | `rbm init` in a folder of the window that has no `rbm.toml` at or above it.                                                                       |
+| **Register Submodule… / Unregister Submodule…** | `rbm submodule add` and `rbm submodule remove`: a directory below the workspace with an `rbm.toml` of its own.                                    |
+| **Build with colcon**                           | `rbm build`.                                                                                                                                      |
+| **Set ROS DDS Variables (rbm set ros2)**        | `rbm set ros2`: `ROS_DOMAIN_ID`, `RMW_IMPLEMENTATION` or `ROS_LOCALHOST_ONLY`.                                                                    |
+| **Install the rbm CLI on This Machine**         | `scripts/install.sh --system --yes`, from the rbm repository.                                                                                     |
+| **Refresh**, **Open rbm.toml**, **Show Output** | The state of the services again; the file of a workspace; the log of every `rbm` command of this window.                                          |
 
-The editor's context menu has Apply, Update, Add Service and Add Environment Variable for an `rbm.toml`.
-
-### Add Environment Variable
-
-The file keeps its style. A file that writes its variables in an inline table,
-
-```toml
-[[services]]
-name = "talker"
-command = "ros2 run demo_nodes_cpp talker"
-environment = { RCUTILS_COLORIZED_OUTPUT = "0" }
-```
-
-gets the new one in that table; a file that writes them one to a line keeps that:
-
-```toml
-[default]
-environment.ROS_DOMAIN_ID = 0
-environment.RMW_IMPLEMENTATION = "rmw_cyclonedds_cpp"
-```
-
-The value goes in as TOML writes it: `7`, `true` and `"1"` are an integer, a boolean and a string; anything else is written as a string, in quotes. A variable that is there already has its value changed.
+The context menu of an `rbm.toml` has Apply, Add Service and Add Environment Variable.
 
 ## The RBM Services view
 
-In the **Run and Debug** panel. It reads the `rbm.toml` files from the folders of the window upward to the root, and from each file down through the submodules it registers, and shows the family as a tree: a workspace, under it the services it declares and the workspaces it registers, as deep as they go.
+In the **Run and Debug** panel: the `rbm.toml` files from the folders of the window upward, and down through the submodules they register, as a tree.
 
-- A service shows what it is doing, read from `rbm status --json`: running, stopped, failed, changing; and whether it starts on boot or is kept running. The view reads again every 5 seconds while it is shown (`rbm.refreshIntervalSeconds`).
-- A workspace inside another that the file above does not register is shown as **not registered**: its services are left alone by the commands run above it. Its context menu registers it; a registered one is taken out of the list the same way.
-- A registered directory without an `rbm.toml`, or with one rbm refuses, is marked and says why.
-- Inline: Start, Stop, Restart and Logs for a service. The context menu has more: Enable and Disable on boot, and Apply, Update, Build for a workspace.
-- Every output of `rbm` goes to the **RBM** output channel; when a command does not do, what rbm said is shown and the channel is offered.
+- A service shows what it is doing, read from `rbm status --json`, and whether it starts on boot. The view reads again every 5 seconds while it is shown.
+- A workspace inside another that the file above does not register is **not registered**: its services are left alone from above. Its context menu registers it. A registered directory without an `rbm.toml`, or with one rbm refuses, is marked and says why.
+- A service has Start, Stop, Restart and Logs; a workspace has Apply and Build.
+- The status bar counts what runs, `RBM 2/5`, red when a service failed; picked, it opens the view.
 
-The status bar counts what runs: `RBM 2/5`, red when a service failed. Picked, it opens the view. `rbm.statusBar.enabled` switches it off. It is not shown without an `rbm.toml` in the window or without `rbm`; with an `rbm` that has no `--json` it says so, and picking it offers the latest release.
+Every output of `rbm` goes to the **RBM** output channel.
 
 ## Run and Debug
 
-A service is a debug session: the session starts the service with `rbm start` and streams its journal into the Debug Console for as long as it lives. The Stop button stops the service, unless `stopOnDisconnect` is `false`. One session lives for a service: a new one ends the old one and takes the service over.
-
-With no `launch.json`, **Run and Debug: create a launch.json file** writes a start and a stop for every service of the family, and a snippet adds a configuration that picks a service each time it runs. By hand:
+A service runs as a debug session: it is started with `rbm start`, and its journal goes into the Debug Console for as long as it lives. The Stop button stops the service; a new session for a service ends the old one. **Logs** is a session of the journal alone: the service is not started, and its Stop button ends the session only. With no `launch.json`, VS Code offers one with a configuration per service:
 
 ```json
 {
@@ -138,7 +98,7 @@ With no `launch.json`, **Run and Debug: create a launch.json file** writes a sta
 | Property           | Meaning                                                                                                                                                                      |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `service`          | As `rbm start` takes it: the name, with or without `.service`; `--all` for every service, those that start only when named included. Left out, one is picked when it starts. |
-| `action`           | `start` (the default), `stop` or `restart`. A stop ends the session at once.                                                                                                 |
+| `action`           | `start` (the default), `stop`, `restart` or `logs`. A stop ends the session at once; logs shows the journal alone and leaves the service as it is.                           |
 | `directory`        | Where rbm runs: the one named, else the workspace of the service as the view reads it, else the folder of the `launch.json`.                                                 |
 | `config`           | The `rbm.toml` to act on; the nearest one by default.                                                                                                                        |
 | `stopOnDisconnect` | `true` by default: the Stop button stops the service.                                                                                                                        |
@@ -149,11 +109,11 @@ The session is not a debugger: nothing is attached to the process of the service
 
 ## rbm and root
 
-`apply`, `install`, `start` and the other commands that touch systemd need root; rbm elevates itself and asks for the password of `sudo` where it needs one. The extension asks for it in a password box, and gives it to rbm through a `SUDO_ASKPASS` helper that lives as long as the one command and holds no password itself: it prints what the command's environment carries. The password stays in the memory of this window for `rbm.password.cacheMinutes` (5 by default; 0 asks every time). It is never written to a file that outlives the command, and never to the log.
+The commands that touch systemd need root. rbm elevates itself; the extension asks for the password in a box, gives it to rbm through an askpass helper that lives as long as the one command, and keeps it in the memory of this window for 5 minutes (`rbm.password.cacheMinutes`). It is never written to a file or to the log.
 
-**Install the rbm CLI on This Machine** fetches `scripts/install.sh` from the rbm repository and runs it as `install.sh --system --yes`: the binary, the completion and the startup files, for the whole system. There the password goes to `sudo -S` on stdin, and nowhere else. Over Remote-SSH all of this happens on the server.
+**Install the rbm CLI on This Machine** runs the installer of the rbm repository for the whole system: the binary, the completion and the startup files.
 
-In a workspace that is not trusted, no `rbm` command runs: it would change system services. The file can be edited, completed and formatted all the same.
+In a workspace that is not trusted, no `rbm` command runs, as it would change system services. The file can be edited, completed and formatted all the same.
 
 ## Settings
 
@@ -171,23 +131,7 @@ In a workspace that is not trusted, no `rbm` command runs: it would change syste
 
 ## Development
 
-```sh
-pnpm install
-pnpm run build        # dist/extension.js, bundled; F5 in VS Code runs the extension host on it
-pnpm test             # the unit tests, from the sources, with the test runner of node
-pnpm run harness      # the bundle against a stand-in for VS Code and for rbm
-pnpm run test:scripts # the dev script below against stand-ins for VS Code and ssh
-pnpm run typecheck
-pnpm run lint
-pnpm run format
-pnpm run package      # the .vsix
-```
-
-To try a change, `scripts/dev.sh` packages the extension, installs it where the extension runs, on this machine or on a host over ssh (`scripts/dev.sh host HOST`), and has every open window take the new build.
-
-The unit tests cover what reads a file, what checks it, what formats it and what reads the JSON of `rbm`. The harness (`test/harness.mjs`) loads the bundle with a stand-in for the `vscode` module and a stand-in for the `rbm` CLI (`test/rbm-fake.sh`): the commands as VS Code calls them, the rows of the tree, the providers on a document, the password of sudo, the wizard, and a session over the Debug Adapter Protocol. It writes its workspaces in a directory of the system's own and removes it; no service is touched. What only the window can show (the menus, the buttons above the lines, the boxes) is to be tried in VS Code itself.
-
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) has the dev loop, the tests, the packaging, the CI and the publishing; [CONTRIBUTING.md](CONTRIBUTING.md) the conventions.
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) has the build, the tests and the dev loop; [CONTRIBUTING.md](CONTRIBUTING.md) the conventions; [docs/RELEASE.md](docs/RELEASE.md) the releases.
 
 ## License
 

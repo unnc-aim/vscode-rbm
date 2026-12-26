@@ -1,6 +1,6 @@
 {
   "name": "vscode-rbm",
-  "displayName": "vscode-rbm",
+  "displayName": "RBM: ROS Boot Manager",
   "description": "RBM Config files and ROS Boot Manager services, in VS Code and over Remote-SSH",
   "version": "0.1.0",
   "publisher": "unnc-aim",
