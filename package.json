@@ -221,7 +221,7 @@
       },
       {
         "command": "rbm.set",
-        "title": "Set ROS DDS Variables (rbm set)",
+        "title": "Set ROS DDS Variables (rbm set ros2)",
         "icon": "$(settings-gear)"
       },
       {

@@ -1,5 +1,5 @@
 /**
- * `rbm set` from a list: the ROS variables, each written into the startup files of the user's shell.
+ * `rbm set ros2` from a list: the ROS variables, each written into the startup files of the user's shell.
  */
 
 import * as vscode from "vscode";
@@ -12,7 +12,7 @@ import type { Tools } from "./tools.ts";
 const LARGEST_DOMAIN = 232;
 
 interface Choice extends vscode.QuickPickItem {
-  /** The option of `rbm set`, and what it sets. */
+  /** The option of `rbm set ros2`, and what it sets. */
   flag: "--domain-id" | "--rmw" | "--localhost-only";
 }
 
@@ -40,17 +40,17 @@ export class Settings {
   set = async (): Promise<void> => {
     if (!ready(this.tools.binary)) return;
     const picked = await vscode.window.showQuickPick(CHOICES, {
-      title: "rbm set",
+      title: "rbm set ros2",
       placeHolder: "Which variable?",
     });
     if (!picked) return;
     const value = await this.valueOf(picked.flag);
     if (value === undefined) return;
-    const args = ["set", picked.flag, value, "--force"];
+    const args = ["set", "ros2", picked.flag, value, "--force"];
     // The variable is written where the shell of the user reads, not in a workspace.
     const outcome: Outcome = await this.tools.runner.run(args, {
       cwd: homedir(),
-      title: `rbm set ${picked.flag} ${value}`,
+      title: `rbm set ros2 ${picked.flag} ${value}`,
     });
     await report(
       outcome,
@@ -67,7 +67,7 @@ export class Settings {
       validate: (text: string) => string | undefined,
     ): Thenable<string | undefined> =>
       vscode.window.showInputBox({
-        title: "rbm set",
+        title: "rbm set ros2",
         prompt,
         validateInput: validate,
         ignoreFocusOut: true,
@@ -94,7 +94,7 @@ export class Settings {
           { label: "1", description: "this machine alone" },
         ],
         {
-          title: "rbm set: ROS_LOCALHOST_ONLY",
+          title: "rbm set ros2: ROS_LOCALHOST_ONLY",
           placeHolder: "Talk to this machine alone?",
         },
       )
