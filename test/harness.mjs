@@ -1689,6 +1689,46 @@ try {
     show(debug.stopped?.id),
   );
 
+  // The session those logs start, as VS Code runs it: the journal alone, and the service as it was.
+  count = calls().length;
+  const logs = talk(
+    debug.factory.factory.createDebugAdapterDescriptor({
+      configuration: debug.last.configurationOrCommand,
+      id: "s4",
+      workspaceFolder: undefined,
+    }).debugAdapter,
+  );
+  begin(logs.send);
+  const since = () => calls().slice(count);
+  check(
+    "the session of the logs reads the journal and starts nothing",
+    (await until(() =>
+      logs.messages.some(
+        (m) => m.event === "output" && m.body.output.includes("fake journal"),
+      ),
+    )) &&
+      since().some((c) => c[1] === "logs talker --lines 100") &&
+      !since().some((c) => /^(start|restart|stop) /.test(c[1])),
+    show(since()),
+  );
+  count = calls().length;
+  logs.send({ seq: 4, type: "request", command: "disconnect", arguments: {} });
+  await until(() => logs.messages.some((m) => m.command === "disconnect"));
+  await sleep(600);
+  check(
+    "its Stop button ends the following, and stops nothing",
+    !since().some((c) => c[1].startsWith("stop")) &&
+      !process
+        ._getActiveHandles()
+        .some(
+          (one) =>
+            one.exitCode === null &&
+            Array.isArray(one.spawnargs) &&
+            one.spawnargs.includes("logs"),
+        ),
+    show(since()),
+  );
+
   // An old rbm: no --json.
   workspace.getConfiguration("rbm").update("binaryPath", `${ROOT}/bin/rbm-old`);
   check(

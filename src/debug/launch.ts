@@ -31,11 +31,10 @@ export interface Launch {
 }
 
 /** The action a configuration names, `start` where it names none. */
-export function actionOf(
-  config: vscode.DebugConfiguration,
-): Exclude<Action, "logs"> {
-  return config.action === "stop" || config.action === "restart"
-    ? config.action
+export function actionOf(config: vscode.DebugConfiguration): Action {
+  const { action } = config;
+  return action === "stop" || action === "restart" || action === "logs"
+    ? action
     : "start";
 }
 

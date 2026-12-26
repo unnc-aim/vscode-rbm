@@ -25,6 +25,12 @@ A1111=1111111111111111111111111111111111111111
 B2222=2222222222222222222222222222222222222222
 C3333=3333333333333333333333333333333333333333
 : >"$CALLS"
+# What is installed for real, one a line, before anything ran: the run must add none.
+REAL=""
+for d in "$HOME"/.vscode-server/extensions/unnc-aim.vscode-rbm-* "$HOME"/.vscode/extensions/unnc-aim.vscode-rbm-*; do
+  [ -d "$d" ] && REAL="${REAL:+$REAL
+}$d"
+done
 
 server() { # server COMMIT [with-node]
   local dir="$H/.vscode-server/cli/servers/Stable-$1/server"
@@ -296,6 +302,8 @@ echo "== the real home was left alone"
 lacks "a marker is in the real home" test -e "$HOME/.config/vscode-rbm/dev-reload"
 lacks "a package is in the real home" test -e "$HOME/vscode-rbm-dev.vsix"
 for d in "$HOME"/.vscode-server/extensions/unnc-aim.vscode-rbm-* "$HOME"/.vscode/extensions/unnc-aim.vscode-rbm-*; do
+  # One that was there before the run is the machine's own, from the Marketplace.
+  if printf '%s\n' "$REAL" | grep -Fxq -- "$d"; then continue; fi
   lacks "the extension is installed for real: $d" test -d "$d"
 done
 

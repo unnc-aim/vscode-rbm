@@ -1,7 +1,8 @@
 /**
  * A debug session of a service: it starts, restarts or stops the service with
  * rbm, and shows the journal of the service in the Debug Console for as long as
- * the session lives.
+ * the session lives. A session of the logs alone shows the journal, and leaves
+ * the service as it is.
  */
 
 import {
@@ -138,7 +139,8 @@ export class Session extends DebugSession {
         return;
       }
     }
-    this.live = true;
+    // A session of the logs alone never touched the service: its Stop button ends the session only.
+    this.live = action !== "logs";
     this.say(
       `The journal of ${service}, followed until the session ends.`,
       "console",

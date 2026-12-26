@@ -61,10 +61,11 @@ test("a launch takes what a configuration names, and fills in what it leaves", (
   );
 });
 
-test("the action of a configuration is stop, restart or start; its name follows", () => {
+test("the action of a configuration is stop, restart, logs or start; its name follows", () => {
   assert.equal(actionOf(config({ action: "stop" })), "stop");
   assert.equal(actionOf(config({ action: "restart" })), "restart");
-  assert.equal(actionOf(config({ action: "logs" })), "start");
+  // Logs is kept as it is: the session reads the journal and starts nothing.
+  assert.equal(actionOf(config({ action: "logs" })), "logs");
   assert.equal(actionOf(config({})), "start");
   assert.equal(
     launchOf(config({ service: "talker" }), "/ws", 100).name,
