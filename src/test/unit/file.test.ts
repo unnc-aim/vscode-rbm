@@ -10,6 +10,7 @@ import {
   stringsOf,
   owns,
 } from "../../rbm/file.ts";
+import { variablesOf } from "../../rbm/edit.ts";
 import { DOTTED, EXAMPLE, INLINE, TABLES } from "./fixtures.ts";
 
 test("what `rbm init` writes declares nothing yet: its examples are comments", () => {
@@ -104,6 +105,30 @@ test("a table under `[default]`, or under the last service, is read as theirs", 
       (leaf) => leaf.path.join("."),
     ),
     ["environment.ROS_DOMAIN_ID", "environment.RCUTILS_COLORIZED_OUTPUT"],
+  );
+});
+
+test("the variables of scopes are read wherever they write them, a table of their own included", () => {
+  const file = read(TABLES);
+  assert.deepEqual(
+    [...variablesOf(defaultScopes(file))],
+    [
+      ["ROS_DOMAIN_ID", "0"],
+      ["RCUTILS_COLORIZED_OUTPUT", "1"],
+    ],
+  );
+  assert.deepEqual(
+    [...variablesOf(scopesOf(file.services[0]))],
+    [["A_VAR", "x"]],
+  );
+  // An inline table and a dotted line read the same.
+  assert.deepEqual(
+    [...variablesOf([read(INLINE).services[0].scope])],
+    [["ROS_DOMAIN_ID", "7"]],
+  );
+  assert.deepEqual(
+    [...variablesOf([read(DOTTED).services[1].scope])],
+    [["B_VAR", "y"]],
   );
 });
 

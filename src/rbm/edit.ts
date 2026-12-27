@@ -153,7 +153,8 @@ export function setValue(leaf: Leaf, value: string): Edit | null {
 export function variablesOf(scopes: Scope[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const scope of scopes) {
-    for (const leaf of leavesOf(scope.entries, [])) {
+    // The header of a table of variables stands above its settings: `[default.environment]`.
+    for (const leaf of leavesOf(scope.entries, scope.above)) {
       const text = leaf.value?.text ?? leaf.value?.raw;
       if (
         leaf.path.length === 2 &&
