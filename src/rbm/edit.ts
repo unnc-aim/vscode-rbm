@@ -28,7 +28,7 @@ function indentOf(text: string, at: number): string {
 }
 
 /** A pair inside the inline table `value`, after its last pair. */
-function pairInside(text: string, value: Value, pair: string): Edit {
+export function pairInside(text: string, value: Value, pair: string): Edit {
   const last = value.pairs[value.pairs.length - 1];
   if (!last) {
     // An inline table on several lines gets a line before its closing brace.

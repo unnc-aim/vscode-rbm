@@ -12,6 +12,7 @@ import { Targets } from "./commands/common.ts";
 import { Environment } from "./commands/environment.ts";
 import { Init } from "./commands/init.ts";
 import { ServiceCommands } from "./commands/service.ts";
+import { ServiceSettings } from "./commands/settings.ts";
 import { Settings } from "./commands/set.ts";
 import { Submodules } from "./commands/submodule.ts";
 import type { Tools } from "./commands/tools.ts";
@@ -92,6 +93,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const wizard = new AddWizard(tools, targets);
   const submodules = new Submodules(tools, targets, machine);
   const environment = new Environment(tree);
+  const serviceSettings = new ServiceSettings(tree);
   const init = new Init(tools);
   const settings = new Settings(tools);
   const panel = new Window(tools, status, binary);
@@ -161,6 +163,11 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("rbm.service.logs", services.logs),
     vscode.commands.registerCommand("rbm.service.enable", services.enable),
     vscode.commands.registerCommand("rbm.service.disable", services.disable),
+    vscode.commands.registerCommand(
+      "rbm.service.edit",
+      serviceSettings.edit,
+      serviceSettings,
+    ),
     vscode.commands.registerCommand("rbm.services.apply", spaces.apply),
     vscode.commands.registerCommand(
       "rbm.services.writeUnits",

@@ -704,6 +704,7 @@ const vscode = {
     }
   },
   StatusBarAlignment: { Left: 1, Right: 2 },
+  QuickPickItemKind: { Separator: -1, Default: 0 },
   ProgressLocation: { SourceControl: 1, Window: 10, Notification: 15 },
   DebugAdapterInlineImplementation: DebugAdapterInline,
   FileType,
@@ -1327,27 +1328,27 @@ try {
   const talkerAt = lineOf('name = "talker"');
   let lenses = lensesOf();
   check(
-    "the buttons above the file: the workspace's, the running service's, and the two for environments",
+    "the buttons above the file: the workspace's, the running service's, and one for the default environment",
     show(titles(lenses)) ===
       show([
         ...TOP,
         "$(debug-stop) Stop",
         "$(debug-restart) Restart",
         "$(output) Logs",
-        "$(add) Environment",
+        "$(ellipsis) More",
         "$(add) Environment",
       ]),
     titles(lenses).join(" | "),
   );
-  const environment = lens(lenses, "rbm.environment.add");
+  const more = lens(lenses, "rbm.service.edit");
   check(
     "a button names the file and the service, and says what the service is",
     lens(lenses, "rbm.service.stop").command.arguments[1] === "talker" &&
       lens(lenses, "rbm.service.stop").command.tooltip ===
         "rbm stop: talker is running" &&
-      environment.command.arguments[0] === doc.uri.toString() &&
-      environment.command.arguments[1] === `service@${talkerAt}` &&
-      environment.range.start.line === talkerAt,
+      more.command.arguments[0] === doc.uri.toString() &&
+      more.command.arguments[1] === `service@${talkerAt}` &&
+      more.range.start.line === talkerAt,
     show(lenses.slice(4).map((one) => one.command.arguments)),
   );
   // What may be done depends on what the service is doing.
@@ -1367,7 +1368,7 @@ try {
     check(
       `a service that is ${state} has the buttons it can do, and no other`,
       show(titles(lenses)) ===
-        show([...TOP, ...buttons, "$(add) Environment", "$(add) Environment"]),
+        show([...TOP, ...buttons, "$(ellipsis) More", "$(add) Environment"]),
       titles(lenses).join(" | "),
     );
   }
@@ -1384,7 +1385,7 @@ try {
         "$(debug-stop) Stop",
         "$(debug-restart) Restart",
         "$(output) Logs",
-        "$(add) Environment",
+        "$(ellipsis) More",
         "$(add) Environment",
       ]) && lens(lenses, "rbm.service.start").command.tooltip === "rbm start",
     titles(lenses).join(" | "),
@@ -1397,7 +1398,7 @@ try {
   script.inputs.push("ROS_DOMAIN_ID", "7");
   await commands.get("rbm.environment.add")(
     doc.uri.toString(),
-    environment.command.arguments[1],
+    more.command.arguments[1],
   );
   check(
     "a variable goes into the inline table of the service, as TOML writes an integer",
@@ -1444,6 +1445,152 @@ try {
     show(script.prompts.slice(-2)),
   );
 
+  // More: the settings of the service from a list, each with what it has.
+  const edit = () =>
+    commands.get("rbm.service.edit")(
+      doc.uri.toString(),
+      more.command.arguments[1],
+    );
+  script.prompts.length = 0;
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(terminal) command"),
+  );
+  script.inputs.push("ros2 launch demo_nodes_cpp talker.launch.py");
+  await edit();
+  const listed = script.prompts.find(
+    (one) => one.pick === "Edit Service: talker",
+  );
+  check(
+    "the list has every setting of the service, under the heading of its group",
+    show(listed?.items) ===
+      show([
+        "The service",
+        "$(terminal) command",
+        "$(note) description",
+        "$(tag) name",
+        "How it starts and stops",
+        "$(play) start",
+        "$(debug-stop) stop",
+        "$(rocket) enable",
+        "$(link) requires",
+        "$(sync) restart",
+        "$(watch) restart_sec",
+        "Where it runs",
+        "$(account) user",
+        "$(organization) group",
+        "$(home) home",
+        "$(file-code) source_scripts",
+        "$(server-environment) environment",
+      ]),
+    show(listed?.items),
+  );
+  check(
+    "a typed command is written where the command is written",
+    doc
+      .getText()
+      .includes('command = "ros2 launch demo_nodes_cpp talker.launch.py"') &&
+      !doc.getText().includes("ros2 run demo_nodes_cpp talker"),
+    doc
+      .getText()
+      .split("\n")
+      .find((l) => l.startsWith("command")),
+  );
+  script.prompts.length = 0;
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(play) start"),
+  );
+  script.picks.push((list) => list.find((one) => one.label === "manual"));
+  await edit();
+  const picked = script.prompts.find((one) => one.pick === "talker: start");
+  const told = script.prompts.find((one) => one.kind === "info");
+  check(
+    "start is picked from the two it takes, and written where the service is",
+    show(picked?.items) === show(["auto", "manual"]) &&
+      doc
+        .getText()
+        .includes(
+          'RCUTILS_COLORIZED_OUTPUT = "0", ROS_DOMAIN_ID = 7, A_B = "x" }\nstart = "manual"\n',
+        ) &&
+      told?.message ===
+        'talker: start = "manual". rbm apply brings it to the unit.' &&
+      show(told?.words) === show(["Apply"]),
+    show([picked?.items, told, doc.getText().split("\n").slice(12, 16)]),
+  );
+  script.prompts.length = 0;
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(play) start"),
+  );
+  script.picks.push((list) =>
+    list.find((one) => one.label.includes("Take it out")),
+  );
+  await edit();
+  const again = script.prompts.find((one) => one.pick === "talker: start");
+  check(
+    "a setting the service says itself may be taken out, and its line goes with it",
+    show(again?.items) ===
+      show(["auto", "manual", "$(close) Take it out of this service"]) &&
+      !/\nstart = /.test(doc.getText()) &&
+      script.prompts.some(
+        (one) =>
+          one.kind === "info" &&
+          one.message ===
+            "talker: start taken out. rbm apply brings it to the unit.",
+      ),
+    show([again?.items, doc.getText().split("\n").slice(12, 16)]),
+  );
+  script.prompts.length = 0;
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(rocket) enable"),
+  );
+  script.picks.push((list) => list.find((one) => one.label === "false"));
+  script.buttons.push((words) => words[0]);
+  workspace.getConfiguration("rbm.password").update("cacheMinutes", 60);
+  count = calls().length;
+  await edit();
+  made = calls().slice(count);
+  check(
+    "enable is picked the same way; Apply, offered after a change, runs rbm apply where the file is",
+    doc.getText().includes("\nenable = false\n") &&
+      made.some((c) => c[1] === "apply" && c[0] === `${ROOT}/ws`),
+    show([
+      made.map((c) => c.slice(0, 2)),
+      doc.getText().split("\n").slice(12, 17),
+    ]),
+  );
+  script.prompts.length = 0;
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(server-environment) environment"),
+  );
+  script.inputs.push("NEW_VAR", "1");
+  await edit();
+  check(
+    "the environment row asks for a variable, as the button did, into the service's table",
+    doc.getText().includes('A_B = "x", NEW_VAR = 1 }') &&
+      script.prompts.some((one) => one.input === "Add Environment Variable"),
+    doc
+      .getText()
+      .split("\n")
+      .find((l) => l.includes("NEW_VAR")),
+  );
+  // From the palette, no service named: the one at the cursor.
+  script.prompts.length = 0;
+  script.picks.push(() => undefined);
+  const asWas = doc.getText();
+  await edit();
+  check("leaving the list writes nothing", doc.getText() === asWas);
+  await window.showTextDocument(doc, {
+    selection: new Range(talkerAt, 2, talkerAt, 2),
+  });
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(note) description"),
+  );
+  script.inputs.push("Talks");
+  await commands.get("rbm.service.edit")(doc.uri.toString());
+  check(
+    "the service at the cursor is the one edited",
+    doc.getText().includes('enable = false\ndescription = "Talks"'),
+    doc.getText().split("\n").slice(12, 17).join(" | "),
+  );
   // Add Service: the wizard on the listing.
   script.picks.push(
     (list) => list[0],

@@ -91,7 +91,7 @@
         "rbm.codeLens.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Show the buttons above services and settings in rbm.toml: above a service what may be done to it as it is, start, stop, restart, logs and an environment variable; above the file apply, build and status."
+          "description": "Show the buttons above services and settings in rbm.toml: above a service what may be done to it as it is, start, stop, restart and logs, and More for its settings; above the file apply, build and status."
         },
         "rbm.format.align": {
           "type": "boolean",
@@ -153,6 +153,11 @@
         "command": "rbm.service.disable",
         "title": "Disable Service on Boot",
         "icon": "$(circle-slash)"
+      },
+      {
+        "command": "rbm.service.edit",
+        "title": "Edit Service Settings…",
+        "icon": "$(ellipsis)"
       },
       {
         "command": "rbm.services.apply",
@@ -275,6 +280,10 @@
           "when": "rbm.services"
         },
         {
+          "command": "rbm.service.edit",
+          "when": "rbm.services"
+        },
+        {
           "command": "rbm.services.apply",
           "when": "rbm.workspace"
         },
@@ -339,9 +348,14 @@
           "group": "rbm@2"
         },
         {
-          "command": "rbm.environment.add",
+          "command": "rbm.service.edit",
           "when": "editorLangId == rbm",
           "group": "rbm@3"
+        },
+        {
+          "command": "rbm.environment.add",
+          "when": "editorLangId == rbm",
+          "group": "rbm@4"
         }
       ],
       "view/title": [
@@ -461,6 +475,11 @@
           "command": "rbm.service.disable",
           "when": "view == rbm.services && viewItem =~ /service/",
           "group": "1_service@6"
+        },
+        {
+          "command": "rbm.service.edit",
+          "when": "view == rbm.services && viewItem =~ /service/",
+          "group": "1_service@7"
         },
         {
           "command": "rbm.services.apply",

@@ -602,7 +602,11 @@ export function literal(text: string): string {
     text === "false"
   )
     return text;
-  // Typed as TOML writes a string, and nothing else, on one line: kept as it is.
+  return stringLiteral(text);
+}
+
+/** A text as TOML writes a string: in its quotes as typed, when it is a string and nothing else on one line; in quotes of its own otherwise. */
+export function stringLiteral(text: string): string {
   const value = scan(`v = ${text}\n`).tables[0]?.entries[0]?.value;
   return value?.kind === "string" &&
     value.start === 4 &&

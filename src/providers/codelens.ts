@@ -1,7 +1,7 @@
 /**
  * The buttons above the settings of an rbm.toml: what rbm can do with a
- * service as it is, with the defaults, and with the workspace the file is
- * the root of.
+ * service as it is, a service's settings from a list, the defaults, and the
+ * workspace the file is the root of.
  */
 
 import * as vscode from "vscode";
@@ -160,10 +160,10 @@ export class Lenses implements vscode.CodeLensProvider {
       lenses.push(
         lens(
           line,
-          "$(add) Environment",
-          "rbm.environment.add",
+          "$(ellipsis) More",
+          "rbm.service.edit",
           [`service@${line}`],
-          "Add a variable to the environment of the service",
+          "The settings of the service from a list: its command, its variables, how it starts and stops, and the rest",
         ),
       );
     }

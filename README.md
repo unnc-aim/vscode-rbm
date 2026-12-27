@@ -23,15 +23,17 @@ An `rbm.toml` opens as **RBM Config**.
 - Formatting, with <kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>: the `=` of adjacent settings in one column, the comments at the end of them too. Nothing else moves.
 - Buttons above the lines, each acting on this file:
 
-| Above           | Buttons                                                                                                                    |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| The first line  | Apply, Build, Status, and `+ Service`                                                                                      |
-| A service       | What may be done to it as it is: Start, Stop, Restart, Logs and `+ Environment`; Apply where its unit is not installed yet |
-| The `[default]` | `+ Environment`                                                                                                            |
+| Above           | Buttons                                                                                                                               |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| The first line  | Apply, Build, Status, and `+ Service`                                                                                                 |
+| A service       | What may be done to it as it is: Start, Stop, Restart, Logs; Apply where its unit is not installed yet; and `… More` for its settings |
+| The `[default]` | `+ Environment`                                                                                                                       |
 
 A service's buttons follow what it is doing, read from `rbm status --json`: one that runs has Stop, Restart and Logs; one that is stopped has Start and Logs; one that failed has Start, Stop and Logs; one on its way up or down has Logs; one whose unit is not written yet has Apply.
 
-**Add Environment Variable** asks for the name and the value, and writes it where the file keeps its variables, in an inline table or on a dotted line, as TOML writes that type. Nothing else in the file moves.
+**More** lists the settings of the service, each with what it has, its own or what `[default]` gives it: its command, description and name; how it starts and stops, `start`, `stop`, `enable`, `requires`, `restart` and `restart_sec`; and where it runs, `user`, `group`, `home`, `source_scripts` and `environment`. A value is picked where the setting takes a few and typed where it takes anything; a setting left empty, or taken out of the list, goes from the service, and what `[default]` says applies then, else what rbm takes. The name and the command are never left empty. The file is written as its author would write it, and **Apply**, offered after a change, brings it to the unit.
+
+**Add Environment Variable**, the `+ Environment` button and the `environment` row of **More**, asks for the name and the value, and writes it where the file keeps its variables, in an inline table or on a dotted line, as TOML writes that type. Nothing else in the file moves.
 
 ## Commands
 
@@ -46,6 +48,7 @@ All of them are in the Command Palette; most ask which workspace or which servic
 | **Uninstall Services**                          | `rbm uninstall`, after a question.                                                                                                                |
 | **Prune the Units Whose rbm.toml Is Gone**      | `rbm prune`, after a question.                                                                                                                    |
 | **Add Service from a Package…**                 | A wizard over what `rbm add --list` offers; the workspace has to be built with colcon first.                                                      |
+| **Edit Service Settings…**                      | The `… More` button above a service: its settings from a list, changed in `rbm.toml`.                                                             |
 | **Add Environment Variable**                    | See above.                                                                                                                                        |
 | **Create rbm.toml (rbm init)**                  | `rbm init` in a folder of the window that has no `rbm.toml` at or above it.                                                                       |
 | **Register Submodule… / Unregister Submodule…** | `rbm submodule add` and `rbm submodule remove`: a directory below the workspace with an `rbm.toml` of its own.                                    |
@@ -54,7 +57,7 @@ All of them are in the Command Palette; most ask which workspace or which servic
 | **Install the rbm CLI on This Machine**         | `scripts/install.sh --system --yes`, from the rbm repository.                                                                                     |
 | **Refresh**, **Open rbm.toml**, **Show Output** | The state of the services again; the file of a workspace; the log of every `rbm` command of this window.                                          |
 
-The context menu of an `rbm.toml` has Apply, Add Service and Add Environment Variable.
+The context menu of an `rbm.toml` has Apply, Add Service, Edit Service Settings and Add Environment Variable.
 
 ## The RBM Services view
 
@@ -62,7 +65,7 @@ In the **Run and Debug** panel: the `rbm.toml` files from the folders of the win
 
 - A service shows what it is doing, read from `rbm status --json`, and whether it starts on boot. The view reads again every 5 seconds while it is shown or an `rbm.toml` is open.
 - A workspace inside another that the file above does not register is **not registered**: its services are left alone from above. Its context menu registers it. A registered directory without an `rbm.toml`, or with one rbm refuses, is marked and says why.
-- A service has Start, Stop, Restart and Logs; the buttons beside it follow what it is doing, as the buttons above the lines of the file do. A workspace has Apply and Build.
+- A service has Start, Stop, Restart, Logs and Edit Service Settings in its menu; the buttons beside it follow what it is doing, as the buttons above the lines of the file do. A workspace has Apply and Build.
 - The status bar counts what runs, `RBM 2/5`, red when a service failed; picked, it opens the view.
 
 Every output of `rbm` goes to the **RBM** output channel.
@@ -124,7 +127,7 @@ In a workspace that is not trusted, no `rbm` command runs, as it would change sy
 | `rbm.binaryPath`             | `rbm`   | The `rbm` executable. A bare name is looked up in the PATH of the extension host, then in `/usr/local/bin` and `~/.local/bin`.                                                                                            |
 | `rbm.statusBar.enabled`      | `true`  | Show in the status bar how many services are running.                                                                                                                                                                     |
 | `rbm.refreshIntervalSeconds` | `5`     | How often the services are asked what they are doing while the view is shown or an `rbm.toml` is open; while only the status bar counts them, every 30 seconds at the most. 0: only when a file changes or a command ran. |
-| `rbm.codeLens.enabled`       | `true`  | The buttons above the lines of an `rbm.toml`: above a service what may be done to it as it is.                                                                                                                            |
+| `rbm.codeLens.enabled`       | `true`  | The buttons above the lines of an `rbm.toml`: above a service what may be done to it as it is, and More for its settings.                                                                                                 |
 | `rbm.format.align`           | `true`  | Line up the `=` of adjacent settings.                                                                                                                                                                                     |
 | `rbm.format.alignComments`   | `true`  | Line up the comments at the end of adjacent settings too.                                                                                                                                                                 |
 | `rbm.saveBeforeRun`          | `true`  | Save an edited `rbm.toml` before a command started from it runs.                                                                                                                                                          |

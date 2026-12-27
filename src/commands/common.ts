@@ -6,9 +6,11 @@
 import * as vscode from "vscode";
 import type { Rbm } from "../cli/binary.ts";
 import { type Outcome, refusal, ok } from "../cli/run.ts";
+import type { RbmFile } from "../rbm/file.ts";
+import type { Edit } from "../rbm/format.ts";
 import { contains, parent, resolve, type Node, FILE } from "../rbm/family.ts";
 import { stateWord } from "../rbm/state.ts";
-import { isConfig } from "../providers/model.ts";
+import { isConfig, rangeOf } from "../providers/model.ts";
 import type { ServiceItem, WorkspaceItem } from "../view/tree.ts";
 import type { Tree } from "../view/tree.ts";
 
@@ -118,6 +120,30 @@ export async function saved(directory: string): Promise<void> {
       await document.save();
     }
   }
+}
+
+/** Writes changes into a document as one edit, made from the end of the file, and shows the line of the first. False where nothing was written. */
+export async function write(
+  document: vscode.TextDocument,
+  file: RbmFile,
+  edits: Edit[],
+): Promise<boolean> {
+  if (edits.length === 0) return false;
+  // Changes in one file are made from the end, so that what stands before them stays where it is.
+  edits.sort((a, b) => b.span.start - a.span.start);
+  const edit = new vscode.WorkspaceEdit();
+  for (const { span, text } of edits)
+    edit.replace(document.uri, rangeOf(document, file, span), text);
+  if (!(await vscode.workspace.applyEdit(edit))) return false;
+  // The first change in the file; a line added stands after the one its offset is at.
+  const first = edits[edits.length - 1];
+  const line =
+    document.positionAt(first.span.start).line +
+    (first.text.startsWith("\n") ? 1 : 0);
+  await vscode.window.showTextDocument(document, {
+    selection: new vscode.Range(line, 0, line, 0),
+  });
+  return true;
 }
 
 /** The services of the family, with what they are doing, to pick one from. */

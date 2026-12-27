@@ -23,9 +23,8 @@ import {
 } from "../rbm/file.ts";
 import { isVariableName } from "../rbm/schema.ts";
 import { literal, scalar } from "../toml/scan.ts";
-import { rangeOf } from "../providers/model.ts";
 import type { Tree } from "../view/tree.ts";
-import { named, opened } from "./common.ts";
+import { named, opened, write } from "./common.ts";
 
 /** What a scope is called in a question. */
 function called(scope: Scope): string {
@@ -63,7 +62,7 @@ export class Environment {
     if (name === undefined) return;
     const value = await this.valueOf(file, scope, name);
     if (value === undefined) return;
-    await this.write(document, file, scope, name, value);
+    await this.put(document, file, scope, name, value);
   }
 
   /** The scope to write in: the one a button names, the one the cursor is in, or the one picked. Undefined when nothing is chosen. */
@@ -160,7 +159,7 @@ export class Environment {
   }
 
   /** Puts the variable where the file has its kind. */
-  private async write(
+  private async put(
     document: vscode.TextDocument,
     file: RbmFile,
     scope: Scope | null,
@@ -176,16 +175,6 @@ export class Environment {
       const set = leaf?.value ? setValue(leaf, value) : null;
       edits.push(...(set ? [set] : addVariable(file, scope, name, value)));
     }
-    // Changes in one file are made from the end, so that what stands before them stays where it is.
-    edits.sort((a, b) => b.span.start - a.span.start);
-    const edit = new vscode.WorkspaceEdit();
-    for (const { span, text } of edits)
-      edit.replace(document.uri, rangeOf(document, file, span), text);
-    if (await vscode.workspace.applyEdit(edit)) {
-      const line = document.positionAt(edits[edits.length - 1].span.start).line;
-      await vscode.window.showTextDocument(document, {
-        selection: new vscode.Range(line, 0, line, 0),
-      });
-    }
+    await write(document, file, edits);
   }
 }
