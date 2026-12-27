@@ -1,11 +1,14 @@
 /**
  * The buttons above the settings of an rbm.toml: what rbm can do with a
- * service, with the defaults, and with the workspace the file is the root of.
+ * service as it is, with the defaults, and with the workspace the file is
+ * the root of.
  */
 
 import * as vscode from "vscode";
 import { shortName } from "../rbm/edit.ts";
 import { type RbmFile, serviceLine } from "../rbm/file.ts";
+import type { ServiceStatus } from "../rbm/json.ts";
+import { type Action, actionsOf, stateWord } from "../rbm/state.ts";
 import { lineOf } from "../toml/scan.ts";
 import { isConfig, model } from "./model.ts";
 
@@ -19,13 +22,31 @@ function at(
   return new vscode.Range(line, 0, line, document.lineAt(line).text.length);
 }
 
+/** What rbm does for a service, and what the button says of it. */
+const BUTTONS: Record<Action, { title: string; tooltip: string }> = {
+  start: { title: "$(debug-start) Start", tooltip: "rbm start" },
+  stop: { title: "$(debug-stop) Stop", tooltip: "rbm stop" },
+  restart: { title: "$(debug-restart) Restart", tooltip: "rbm restart" },
+  logs: {
+    title: "$(output) Logs",
+    tooltip: "The journal of the service, followed as it grows",
+  },
+};
+
 export class Lenses implements vscode.CodeLensProvider {
   private readonly emitter = new vscode.EventEmitter<void>();
   readonly onDidChangeCodeLenses = this.emitter.event;
 
-  constructor(private readonly installed: () => boolean) {}
+  constructor(
+    private readonly installed: () => boolean,
+    /** What systemd says of a service, by the file that declares it and its name; null where nothing was read. */
+    private readonly state: (
+      file: string,
+      name: string,
+    ) => ServiceStatus | null,
+  ) {}
 
-  /** Asks for the lenses again: rbm was installed, or went. */
+  /** Asks for the lenses again: rbm was installed, or went, or a service changed what it does. */
   refresh(): void {
     this.emitter.fire();
   }
@@ -108,37 +129,29 @@ export class Lenses implements vscode.CodeLensProvider {
     }
     for (const service of file.services) {
       const line = serviceLine(file, service);
-      if (onDisk) {
-        const name = shortName(service);
-        if (name !== null) {
+      const name = shortName(service);
+      if (onDisk && name !== null) {
+        const state = this.state(document.uri.path, name);
+        // A unit that is not installed has nothing to start or to read: writing it is what it takes.
+        if (state?.state === "missing")
           lenses.push(
             lens(
               line,
-              "$(debug-start) Start",
-              "rbm.service.start",
-              [name],
-              "rbm start",
+              "$(cloud-upload) Apply",
+              "rbm.services.apply",
+              [],
+              "The unit is not installed: rbm apply writes it, starts the service and enables it on boot",
             ),
+          );
+        for (const action of actionsOf(state)) {
+          const { title, tooltip } = BUTTONS[action];
+          lenses.push(
             lens(
               line,
-              "$(debug-stop) Stop",
-              "rbm.service.stop",
+              title,
+              `rbm.service.${action}`,
               [name],
-              "rbm stop",
-            ),
-            lens(
-              line,
-              "$(debug-restart) Restart",
-              "rbm.service.restart",
-              [name],
-              "rbm restart",
-            ),
-            lens(
-              line,
-              "$(output) Logs",
-              "rbm.service.logs",
-              [name],
-              "The journal of the service, followed as it grows",
+              state ? `${tooltip}: ${name} is ${stateWord(state)}` : tooltip,
             ),
           );
         }

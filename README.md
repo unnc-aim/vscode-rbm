@@ -21,13 +21,15 @@ An `rbm.toml` opens as **RBM Config**.
 - Diagnostics of what rbm refuses a file by, in the words of rbm and underlined where rbm points; all of it at once.
 - Hover: what a setting means, the value of a variable and where it inherits it from, the command of a service.
 - Formatting, with <kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>: the `=` of adjacent settings in one column, the comments at the end of them too. Nothing else moves.
-- Buttons above the lines, each running `rbm` for this file:
+- Buttons above the lines, each acting on this file:
 
-| Above           | Buttons                                         |
-| --------------- | ----------------------------------------------- |
-| The first line  | Apply, Build, Status, and `+ Service`           |
-| A service       | Start, Stop, Restart, Logs, and `+ Environment` |
-| The `[default]` | `+ Environment`                                 |
+| Above           | Buttons                                                                                                                    |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| The first line  | Apply, Build, Status, and `+ Service`                                                                                      |
+| A service       | What may be done to it as it is: Start, Stop, Restart, Logs and `+ Environment`; Apply where its unit is not installed yet |
+| The `[default]` | `+ Environment`                                                                                                            |
+
+A service's buttons follow what it is doing, read from `rbm status --json`: one that runs has Stop, Restart and Logs; one that is stopped has Start and Logs; one that failed has Start, Stop and Logs; one on its way up or down has Logs; one whose unit is not written yet has Apply.
 
 **Add Environment Variable** asks for the name and the value, and writes it where the file keeps its variables, in an inline table or on a dotted line, as TOML writes that type. Nothing else in the file moves.
 
@@ -58,9 +60,9 @@ The context menu of an `rbm.toml` has Apply, Add Service and Add Environment Var
 
 In the **Run and Debug** panel: the `rbm.toml` files from the folders of the window upward, and down through the submodules they register, as a tree.
 
-- A service shows what it is doing, read from `rbm status --json`, and whether it starts on boot. The view reads again every 5 seconds while it is shown.
+- A service shows what it is doing, read from `rbm status --json`, and whether it starts on boot. The view reads again every 5 seconds while it is shown or an `rbm.toml` is open.
 - A workspace inside another that the file above does not register is **not registered**: its services are left alone from above. Its context menu registers it. A registered directory without an `rbm.toml`, or with one rbm refuses, is marked and says why.
-- A service has Start, Stop, Restart and Logs; a workspace has Apply and Build.
+- A service has Start, Stop, Restart and Logs; the buttons beside it follow what it is doing, as the buttons above the lines of the file do. A workspace has Apply and Build.
 - The status bar counts what runs, `RBM 2/5`, red when a service failed; picked, it opens the view.
 
 Every output of `rbm` goes to the **RBM** output channel.
@@ -117,17 +119,17 @@ In a workspace that is not trusted, no `rbm` command runs, as it would change sy
 
 ## Settings
 
-| Setting                      | Default | Meaning                                                                                                                                                                                          |
-| ---------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `rbm.binaryPath`             | `rbm`   | The `rbm` executable. A bare name is looked up in the PATH of the extension host, then in `/usr/local/bin` and `~/.local/bin`.                                                                   |
-| `rbm.statusBar.enabled`      | `true`  | Show in the status bar how many services are running.                                                                                                                                            |
-| `rbm.refreshIntervalSeconds` | `5`     | How often the services are asked what they are doing while the view is shown; while only the status bar counts them, every 30 seconds at the most. 0: only when a file changes or a command ran. |
-| `rbm.codeLens.enabled`       | `true`  | The buttons above the lines of an `rbm.toml`.                                                                                                                                                    |
-| `rbm.format.align`           | `true`  | Line up the `=` of adjacent settings.                                                                                                                                                            |
-| `rbm.format.alignComments`   | `true`  | Line up the comments at the end of adjacent settings too.                                                                                                                                        |
-| `rbm.saveBeforeRun`          | `true`  | Save an edited `rbm.toml` before a command started from it runs.                                                                                                                                 |
-| `rbm.password.cacheMinutes`  | `5`     | How long a sudo password stays in the memory of this window. 0 asks every time.                                                                                                                  |
-| `rbm.logs.lines`             | `100`   | How many lines of the past a service's logs start with.                                                                                                                                          |
+| Setting                      | Default | Meaning                                                                                                                                                                                                                   |
+| ---------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rbm.binaryPath`             | `rbm`   | The `rbm` executable. A bare name is looked up in the PATH of the extension host, then in `/usr/local/bin` and `~/.local/bin`.                                                                                            |
+| `rbm.statusBar.enabled`      | `true`  | Show in the status bar how many services are running.                                                                                                                                                                     |
+| `rbm.refreshIntervalSeconds` | `5`     | How often the services are asked what they are doing while the view is shown or an `rbm.toml` is open; while only the status bar counts them, every 30 seconds at the most. 0: only when a file changes or a command ran. |
+| `rbm.codeLens.enabled`       | `true`  | The buttons above the lines of an `rbm.toml`: above a service what may be done to it as it is.                                                                                                                            |
+| `rbm.format.align`           | `true`  | Line up the `=` of adjacent settings.                                                                                                                                                                                     |
+| `rbm.format.alignComments`   | `true`  | Line up the comments at the end of adjacent settings too.                                                                                                                                                                 |
+| `rbm.saveBeforeRun`          | `true`  | Save an edited `rbm.toml` before a command started from it runs.                                                                                                                                                          |
+| `rbm.password.cacheMinutes`  | `5`     | How long a sudo password stays in the memory of this window. 0 asks every time.                                                                                                                                           |
+| `rbm.logs.lines`             | `100`   | How many lines of the past a service's logs start with.                                                                                                                                                                   |
 
 ## Development
 

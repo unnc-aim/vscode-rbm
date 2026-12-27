@@ -86,12 +86,12 @@
           "default": 5,
           "minimum": 0,
           "maximum": 3600,
-          "description": "How often the services are asked what they are doing while the RBM Services view is shown; while only the status bar counts them, every 30 seconds at the most. 0 asks only when a file changes or a command ran."
+          "description": "How often the services are asked what they are doing while the RBM Services view is shown or an rbm.toml is open; while only the status bar counts them, every 30 seconds at the most. 0 asks only when a file changes or a command ran."
         },
         "rbm.codeLens.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Show the buttons above services and settings in rbm.toml: start, stop, restart and logs; add an environment variable or a service; apply, build and status."
+          "description": "Show the buttons above services and settings in rbm.toml: above a service what may be done to it as it is, start, stop, restart, logs and an environment variable; above the file apply, build and status."
         },
         "rbm.format.align": {
           "type": "boolean",
@@ -419,12 +419,12 @@
         },
         {
           "command": "rbm.service.stop",
-          "when": "view == rbm.services && viewItem =~ /service/ && viewItem =~ /running/",
+          "when": "view == rbm.services && viewItem =~ /service/ && viewItem =~ /(running|failed)/",
           "group": "inline@2"
         },
         {
           "command": "rbm.service.restart",
-          "when": "view == rbm.services && viewItem =~ /service/",
+          "when": "view == rbm.services && viewItem =~ /service/ && viewItem =~ /running/",
           "group": "inline@3"
         },
         {

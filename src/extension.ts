@@ -28,13 +28,13 @@ import { Diagnostics } from "./providers/diagnostics.ts";
 import { Format } from "./providers/format.ts";
 import { Hover } from "./providers/hover.ts";
 import { Machine } from "./providers/machine.ts";
-import { LANGUAGE, forget } from "./providers/model.ts";
+import { LANGUAGE, forget, isConfig } from "./providers/model.ts";
 import { OutlineView } from "./providers/outline.ts";
 import { Bar } from "./view/bar.ts";
-import { Status } from "./view/status.ts";
+import { key, Status } from "./view/status.ts";
 import { Tree } from "./view/tree.ts";
 
-/** How often the services are asked what they are doing while nobody looks at the view but the status bar counts them. */
+/** How often the services are asked what they are doing while nobody looks at the view or at an rbm.toml, and only the status bar counts them. */
 const RELUCTANT = 30;
 
 /** Where the language has its providers. */
@@ -65,7 +65,18 @@ export function activate(context: vscode.ExtensionContext): void {
     () => binary.current,
   );
   const bar = new Bar();
-  const lenses = new Lenses(() => binary.current?.json === true);
+  const lenses = new Lenses(
+    () => binary.current?.json === true,
+    (file, name) => {
+      const snapshot = status.snapshot;
+      // By the file that declares it, or by its name where only one workspace has it.
+      return (
+        snapshot.services.get(key(file, name)) ??
+        snapshot.named.get(name) ??
+        null
+      );
+    },
+  );
   const tools: Tools = {
     runner,
     log,
@@ -90,9 +101,17 @@ export function activate(context: vscode.ExtensionContext): void {
   const pace = (): void => {
     const configuration = vscode.workspace.getConfiguration("rbm");
     const seconds = configuration.get("refreshIntervalSeconds", 5);
-    // The view is looked at: every few seconds. Only the status bar counts: less often.
-    const shown = tree.shown || !configuration.get("statusBar.enabled", true);
-    status.pace(shown ? seconds : Math.max(seconds, RELUCTANT));
+    // The view is looked at, or an rbm.toml is: the buttons above a service go by what it is doing. Only the status bar counts: less often.
+    const looking =
+      tree.shown ||
+      vscode.window.visibleTextEditors.some((editor) =>
+        isConfig(editor.document),
+      );
+    status.pace(
+      looking || !configuration.get("statusBar.enabled", true)
+        ? seconds
+        : Math.max(seconds, RELUCTANT),
+    );
   };
 
   /** Says in the status bar what the services are doing; nothing without rbm. */
@@ -198,11 +217,15 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     binary.onDidChange(settled),
     runner.onDidRun(() => void status.refresh()),
+    // What the services are doing changed: the rows say it, and so do the buttons above them.
     status.onDidChange(() => {
       tree.redraw();
       counted();
+      lenses.refresh();
     }),
     tree.onDidChangeVisibility(pace),
+    vscode.window.onDidChangeVisibleTextEditors(pace),
+    vscode.window.onDidChangeActiveTextEditor(pace),
     ...followSessions(),
     // `scripts/dev.sh` writes the marker after installing a build over this one.
     new Reload(context.extensionPath, (what) => {

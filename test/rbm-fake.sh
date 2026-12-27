@@ -48,11 +48,23 @@ case "$*" in
       echo "error: unexpected argument '--json' found" >&2
       exit 101
     fi
-    name=talker
-    state=active
+    # What the one service is doing may be said otherwise for a check: RBM_FAKE_STATE, RBM_FAKE_NAME.
+    name=${RBM_FAKE_NAME:-talker}
+    state=${RBM_FAKE_STATE:-active}
     sub=running
+    file_state=enabled
+    hint=null
     active=1
     inactive=0
+    failed=0
+    changing=0
+    case "$state" in
+      inactive) sub=dead; active=0; inactive=1 ;;
+      failed) sub=failed; active=0; failed=1 ;;
+      changing) sub=activating; active=0; changing=1 ;;
+      # A unit that is not installed: nothing to start, and rbm apply is what it takes.
+      missing) sub=null; file_state=null; hint='"run `rbm apply`"'; active=0; inactive=1 ;;
+    esac
     if [ "${PWD##*/}" = "a" ]; then
       name=driver
       state=inactive
@@ -62,7 +74,7 @@ case "$*" in
     fi
     cat <<JSON
 {
-  "summary": { "services": 1, "active": $active, "inactive": $inactive, "failed": 0, "changing": 0 },
+  "summary": { "services": 1, "active": $active, "inactive": $inactive, "failed": $failed, "changing": $changing },
   "workspace": "$PWD",
   "services": [
     {
@@ -73,12 +85,12 @@ case "$*" in
       "command": "ros2 run demo_nodes_cpp $name",
       "state": "$state",
       "sub_state": $([ "$sub" = null ] && echo null || echo "\"$sub\""),
-      "unit_file_state": "enabled",
+      "unit_file_state": $([ "$file_state" = null ] && echo null || echo "\"$file_state\""),
       "start": "auto",
       "stop": "auto",
       "enable": true,
       "requires": [],
-      "hint": null
+      "hint": $hint
     }
   ],
   "workspaces": []

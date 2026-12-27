@@ -517,6 +517,7 @@ const window = {
     return active.editor ? [active.editor] : [];
   },
   onDidChangeActiveTextEditor: () => new Disposable(),
+  onDidChangeVisibleTextEditors: () => new Disposable(),
   showQuickPick: picks,
   showInputBox: (options) => {
     script.prompts.push({
@@ -1312,41 +1313,91 @@ try {
     (vscode.diagnostics.get(doc.uri.toString()) ?? []).length === 0,
     show(vscode.diagnostics.get(doc.uri.toString())?.map((one) => one.message)),
   );
-  const lenses = vscode.providers.lenses.provider.provideCodeLenses(doc);
-  const titles = lenses.map((one) => one.command.title);
+  // The buttons above the file, by what the service is doing: the fake says talker runs.
+  const lensesOf = () =>
+    vscode.providers.lenses.provider.provideCodeLenses(doc);
+  const lens = (all, id) => all.find((one) => one.command.command === id);
+  const titles = (all) => all.map((one) => one.command.title);
+  const TOP = [
+    "$(cloud-upload) Apply",
+    "$(tools) Build",
+    "$(list-tree) Status",
+    "$(add) Service",
+  ];
+  const talkerAt = lineOf('name = "talker"');
+  let lenses = lensesOf();
   check(
-    "the buttons above the file: the workspace's, the service's, the two for environments",
-    show(titles) ===
+    "the buttons above the file: the workspace's, the running service's, and the two for environments",
+    show(titles(lenses)) ===
       show([
-        "$(cloud-upload) Apply",
-        "$(tools) Build",
-        "$(list-tree) Status",
-        "$(add) Service",
-        "$(debug-start) Start",
+        ...TOP,
         "$(debug-stop) Stop",
         "$(debug-restart) Restart",
         "$(output) Logs",
         "$(add) Environment",
         "$(add) Environment",
       ]),
-    titles.join(" | "),
+    titles(lenses).join(" | "),
   );
+  const environment = lens(lenses, "rbm.environment.add");
   check(
-    "a button names the file and the service",
-    lenses[4].command.command === "rbm.service.start" &&
-      lenses[4].command.arguments[1] === "talker" &&
-      lenses[8].command.arguments[0] === doc.uri.toString() &&
-      lenses[8].command.arguments[1] ===
-        `service@${lineOf('name = "talker"')}` &&
-      lenses[8].range.start.line === lineOf('name = "talker"'),
-    show(lenses.slice(5).map((one) => one.command.arguments)),
+    "a button names the file and the service, and says what the service is",
+    lens(lenses, "rbm.service.stop").command.arguments[1] === "talker" &&
+      lens(lenses, "rbm.service.stop").command.tooltip ===
+        "rbm stop: talker is running" &&
+      environment.command.arguments[0] === doc.uri.toString() &&
+      environment.command.arguments[1] === `service@${talkerAt}` &&
+      environment.range.start.line === talkerAt,
+    show(lenses.slice(4).map((one) => one.command.arguments)),
   );
+  // What may be done depends on what the service is doing.
+  const AS_IT_IS = [
+    ["inactive", ["$(debug-start) Start", "$(output) Logs"]],
+    [
+      "failed",
+      ["$(debug-start) Start", "$(debug-stop) Stop", "$(output) Logs"],
+    ],
+    ["changing", ["$(output) Logs"]],
+    ["missing", ["$(cloud-upload) Apply"]],
+  ];
+  for (const [state, buttons] of AS_IT_IS) {
+    process.env.RBM_FAKE_STATE = state;
+    await commands.get("rbm.refresh")();
+    lenses = lensesOf();
+    check(
+      `a service that is ${state} has the buttons it can do, and no other`,
+      show(titles(lenses)) ===
+        show([...TOP, ...buttons, "$(add) Environment", "$(add) Environment"]),
+      titles(lenses).join(" | "),
+    );
+  }
+  process.env.RBM_FAKE_STATE = "active";
+  process.env.RBM_FAKE_NAME = "other";
+  await commands.get("rbm.refresh")();
+  lenses = lensesOf();
+  check(
+    "a service nothing was read of keeps every button, saying no state",
+    show(titles(lenses)) ===
+      show([
+        ...TOP,
+        "$(debug-start) Start",
+        "$(debug-stop) Stop",
+        "$(debug-restart) Restart",
+        "$(output) Logs",
+        "$(add) Environment",
+        "$(add) Environment",
+      ]) && lens(lenses, "rbm.service.start").command.tooltip === "rbm start",
+    titles(lenses).join(" | "),
+  );
+  delete process.env.RBM_FAKE_STATE;
+  delete process.env.RBM_FAKE_NAME;
+  await commands.get("rbm.refresh")();
 
   // Add Environment Variable: into the inline table of the service.
   script.inputs.push("ROS_DOMAIN_ID", "7");
   await commands.get("rbm.environment.add")(
     doc.uri.toString(),
-    lenses[8].command.arguments[1],
+    environment.command.arguments[1],
   );
   check(
     "a variable goes into the inline table of the service, as TOML writes an integer",

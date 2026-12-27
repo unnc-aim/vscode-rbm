@@ -7,12 +7,9 @@ import * as vscode from "vscode";
 import type { Rbm } from "../cli/binary.ts";
 import { type Outcome, refusal, ok } from "../cli/run.ts";
 import { contains, parent, resolve, type Node, FILE } from "../rbm/family.ts";
+import { stateWord } from "../rbm/state.ts";
 import { isConfig } from "../providers/model.ts";
-import {
-  type ServiceItem,
-  type WorkspaceItem,
-  stateWord,
-} from "../view/tree.ts";
+import type { ServiceItem, WorkspaceItem } from "../view/tree.ts";
 import type { Tree } from "../view/tree.ts";
 
 /** What a command was started with: a document or a directory first, as the buttons and the view pass them. */

@@ -18,6 +18,7 @@ import {
   workspace,
 } from "../rbm/family.ts";
 import type { ServiceStatus } from "../rbm/json.ts";
+import { stateWord } from "../rbm/state.ts";
 import type { Machine } from "../providers/machine.ts";
 import { directoryOf, isConfig } from "../providers/model.ts";
 import { files } from "./files.ts";
@@ -68,23 +69,6 @@ const DELAY = 300;
 /** The directory a file is in. */
 function directory(file: string): string {
   return parent(file) ?? "/";
-}
-
-/** What a state is called in the view. */
-export function stateWord(state: ServiceStatus | null): string {
-  if (!state) return "unknown";
-  switch (state.state) {
-    case "active":
-      return "running";
-    case "inactive":
-      return "stopped";
-    case "failed":
-      return "failed";
-    case "changing":
-      return "changing";
-    case "missing":
-      return "missing";
-  }
 }
 
 /** What is said of a service next to its name. */
