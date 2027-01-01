@@ -15,8 +15,8 @@ import {
   setting,
 } from "./file.ts";
 
-/** A setting on a line of its own, after the last line of a table. */
-function lineAfter(scope: Scope, after: number, line: string): Edit {
+/** A setting on a line of its own, after the last line of a table, or after `after` where that is a line's end. */
+export function lineAfter(scope: Scope, after: number, line: string): Edit {
   const indent =
     scope.entries[scope.entries.length - 1]?.indent ?? scope.indent;
   return { span: { start: after, end: after }, text: `\n${indent}${line}` };

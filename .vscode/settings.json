@@ -4,8 +4,9 @@
   "editor.formatOnSave": true,
   "eslint.useFlatConfig": true,
   // `btnfre` is the run of escape letters in a character class of the grammar,
-  // and `keypath` a scope name of TextMate. Most of the lowercase ones are
-  // names in the `.gitignore` of node, which lists every tool around.
+  // `keypath` a scope name of TextMate, and `nhealthcheck` the line break
+  // before `healthcheck` in a string of the tests. Most of the lowercase ones
+  // are names in the `.gitignore` of node, which lists every tool around.
   "cSpell.words": [
     "Anson",
     "askpass",
@@ -22,6 +23,7 @@
     "eslintcache",
     "evenodd",
     "exthost",
+    "healthcheck",
     "jscoverage",
     "jspm",
     "keypath",
@@ -30,13 +32,16 @@
     "mapfile",
     "MEMLOCK",
     "myhost",
+    "nhealthcheck",
     "nuxt",
     "oldifs",
     "ovsx",
     "pids",
     "pipefail",
+    "plists",
     "rcutils",
     "remoteexthost",
+    "rostopic",
     "RTPRIO",
     "RTTIME",
     "shellcheck",

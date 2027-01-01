@@ -6,6 +6,7 @@
  */
 
 import * as vscode from "vscode";
+import { type Value as TomlValue } from "../toml/scan.ts";
 import { shortName } from "../rbm/edit.ts";
 import {
   type RbmFile,
@@ -13,6 +14,7 @@ import {
   scopesOf,
   serviceLine,
 } from "../rbm/file.ts";
+import { listOf } from "../rbm/complete.ts";
 import {
   change,
   choicesOf,
@@ -20,8 +22,18 @@ import {
   refusalOf,
   type Row,
   rowsOf,
+  testRefusal,
+  testSaid,
+  testText,
   written,
 } from "../rbm/settings.ts";
+import {
+  type Setting,
+  HEALTH,
+  OFFERED,
+  SAID_OF,
+  SERVICE,
+} from "../rbm/schema.ts";
 import { model } from "../providers/model.ts";
 import type { Tree } from "../view/tree.ts";
 import { named, opened, where, write } from "./common.ts";
@@ -47,6 +59,7 @@ const SHOWN: Record<string, string> = {
   home: "$(home)",
   source_scripts: "$(file-code)",
   environment: "$(server-environment)",
+  healthcheck: "$(heart)",
 };
 
 interface Item extends vscode.QuickPickItem {
@@ -83,8 +96,12 @@ export class ServiceSettings {
     );
     const row = picked?.row;
     if (!row) return;
-    // The variables have their own questions, the name then the value.
+    // The variables have their own questions, the name then the value; the health check too: the command, then what it takes.
     if (row.setting.type === "map") {
+      if (row.setting.name === "healthcheck") {
+        await this.healthOf(document, file, service);
+        return;
+      }
       await vscode.commands.executeCommand(
         "rbm.environment.add",
         document.uri.toString(),
@@ -96,7 +113,117 @@ export class ServiceSettings {
     if (!answer) return;
     const edits = change(file, service, row.setting.name, answer.text);
     if (!(await write(document, file, edits))) return;
-    await this.offer(document, service, row, answer.text);
+    await this.offer(document, service, row.setting.name, answer.text);
+  }
+
+  /**
+   * `healthcheck` from a list: the command picked and its words typed, the
+   * durations and the retries typed, each refused as rbm refuses it; and the
+   * whole check taken out of the service.
+   */
+  private async healthOf(
+    document: vscode.TextDocument,
+    file: RbmFile,
+    service: Service,
+  ): Promise<void> {
+    const name = called(service);
+    const setting = SERVICE.find((one) => one.name === "healthcheck");
+    if (!setting) return;
+    // What the check says of a key, as it is written; `[services.healthcheck]` is the service's too.
+    const own = (key: string): TomlValue | undefined =>
+      service.leaves.find(
+        (leaf) =>
+          leaf.path.length === 2 &&
+          leaf.path[0] === "healthcheck" &&
+          leaf.path[1] === key,
+      )?.value ?? undefined;
+    const there = service.leaves.some(
+      (leaf) => leaf.path[0] === "healthcheck" && leaf.value !== null,
+    );
+    const items: (Item & { key: string | null; field: Setting })[] = HEALTH.map(
+      (field) => ({
+        label: `${SHOWN.healthcheck} ${field.name}`,
+        description: own(field.name)?.raw ?? fallbackOf(field),
+        detail: field.doc,
+        row: null,
+        key: field.name,
+        field,
+      }),
+    );
+    if (there)
+      items.push({
+        label: "$(close) Take the check out of this service",
+        description: "Nothing is said of the health of the service then",
+        detail: "",
+        row: null,
+        key: null,
+        field: setting,
+      });
+    const picked = await vscode.window.showQuickPick(items, {
+      title: `Edit Service: ${name}`,
+      placeHolder: "What makes it healthy?",
+      matchOnDetail: true,
+    });
+    if (!picked) return;
+    const shown =
+      picked.key === null ? "healthcheck" : `healthcheck.${picked.key}`;
+    let text: string | null;
+    if (picked.key === null) text = null;
+    else if (picked.key === "test") {
+      const answer = await this.testOf(name, own("test"));
+      if (answer === undefined) return;
+      text = answer;
+    } else {
+      const { field } = picked;
+      const value = own(field.name);
+      const typed = await vscode.window.showInputBox({
+        title: `${name}: ${shown}`,
+        prompt: [field.doc, value ? "Empty takes the key out of the check" : ""]
+          .filter((word) => word !== "")
+          .join("\n"),
+        value: value?.raw ?? "",
+        ignoreFocusOut: true,
+        validateInput: (typed) => refusalOf(field, typed),
+      });
+      if (typed === undefined) return;
+      text = written(field, typed);
+    }
+    const edits = change(file, service, shown, text);
+    if (!(await write(document, file, edits))) return;
+    await this.offer(document, service, shown, text);
+  }
+
+  /** The new `test`: its command picked, then what the command takes typed. Undefined when a question was left. */
+  private async testOf(
+    name: string,
+    current: TomlValue | undefined,
+  ): Promise<string | undefined> {
+    const [now, taken = ""] = testSaid(
+      current?.kind === "array" ? listOf(current) : [],
+    );
+    const picked = await vscode.window.showQuickPick(
+      OFFERED.map((command) => ({
+        label: command,
+        ...(command === now ? { description: "as it is" } : {}),
+        detail: SAID_OF[command],
+        command,
+      })),
+      {
+        title: `${name}: healthcheck.test`,
+        placeHolder: "The command of the check",
+        matchOnDetail: true,
+      },
+    );
+    if (!picked) return undefined;
+    const typed = await vscode.window.showInputBox({
+      title: `${name}: healthcheck.test`,
+      prompt: SAID_OF[picked.command],
+      value: picked.command === now ? taken : "",
+      ignoreFocusOut: true,
+      validateInput: (typed) => testRefusal(picked.command, typed),
+    });
+    const text = typed === undefined ? null : testText(picked.command, typed);
+    return text === null ? undefined : text;
   }
 
   /** The service: the one named by its line or its name, the one at the cursor, the only one, or the one picked. */
@@ -235,15 +362,21 @@ export class ServiceSettings {
   private async offer(
     document: vscode.TextDocument,
     service: Service,
-    row: Row,
+    shown: string,
     text: string | null,
   ): Promise<void> {
     const what =
       text === null
-        ? `${called(service)}: ${row.setting.name} taken out`
-        : `${called(service)}: ${row.setting.name} = ${text}`;
+        ? `${called(service)}: ${shown} taken out`
+        : `${called(service)}: ${shown} = ${text}`;
+    // A check written is waited for once it is in the unit; one taken out, not.
+    const check =
+      text !== null &&
+      (shown === "healthcheck" || shown.startsWith("healthcheck."));
     const choice = await vscode.window.showInformationMessage(
-      `${what}. rbm apply brings it to the unit.`,
+      `${what}. rbm apply brings it to the unit${
+        check ? ", and waits for the service to be healthy" : ""
+      }.`,
       "Apply",
     );
     if (choice)

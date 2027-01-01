@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import Module from "node:module";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -390,6 +390,12 @@ async function openTextDocument(at) {
   opened.fire(doc);
   return doc;
 }
+// A document closed as VS Code closes one: gone from the window, and said so.
+function closeTextDocument(document) {
+  const at = documents.indexOf(document);
+  if (at >= 0) documents.splice(at, 1);
+  closed.fire(document);
+}
 async function applyEdit(edit) {
   for (const [uri, edits] of edit.entries()) {
     const doc = documents.find((one) => one.uri.toString() === uri.toString());
@@ -485,6 +491,7 @@ const picks = (items, options) => {
     pick: options?.title ?? options?.placeHolder,
     placeHolder: options?.placeHolder,
     items: items.map((one) => one.label),
+    descriptions: items.map((one) => one.description),
   });
   const next = script.picks.shift();
   if (next === undefined)
@@ -1168,6 +1175,24 @@ try {
     made.some((c) => c[1] === "submodule add src/b" && c[2] === ""),
     show(made),
   );
+  // apply wrote and started everything, and a service did not stay up: rbm says each with a warning, counts them in its error, and ends with 101.
+  process.env.RBM_FAKE_UNSETTLED = "1";
+  script.buttons.push((words) => words[0]);
+  asked = script.prompts.length;
+  count = calls().length;
+  await commands.get("rbm.services.apply")(ws.toString());
+  made = calls().slice(count);
+  delete process.env.RBM_FAKE_UNSETTLED;
+  check(
+    "an apply after which a service did not stay up is said as a warning with the first of them, not as a refusal",
+    made.some((c) => c[1] === "apply" && c[2] === "askpass password") &&
+      script.prompts.slice(asked).length === 1 &&
+      script.prompts[asked].kind === "warning" &&
+      script.prompts[asked].message ===
+        "rbm apply wrote and started the services, but talker.service did not stay up: exited with status 3, restarting" &&
+      show(script.prompts[asked].words) === show(["Show Output"]),
+    show([made.map((c) => c.slice(0, 3)), script.prompts.slice(asked)]),
+  );
   script.buttons.push(() => undefined);
   count = calls().length;
   await commands.get("rbm.services.uninstall")(ws.toString());
@@ -1323,6 +1348,7 @@ try {
     "$(cloud-upload) Apply",
     "$(tools) Build",
     "$(list-tree) Status",
+    "$(pulse) Doctor",
     "$(add) Service",
   ];
   const talkerAt = lineOf('name = "talker"');
@@ -1348,6 +1374,7 @@ try {
         "rbm stop: talker is running" &&
       more.command.arguments[0] === doc.uri.toString() &&
       more.command.arguments[1] === `service@${talkerAt}` &&
+      lens(lenses, "rbm.doctor").command.arguments[0] === doc.uri.toString() &&
       more.range.start.line === talkerAt,
     show(lenses.slice(4).map((one) => one.command.arguments)),
   );
@@ -1359,6 +1386,11 @@ try {
       ["$(debug-start) Start", "$(debug-stop) Stop", "$(output) Logs"],
     ],
     ["changing", ["$(output) Logs"]],
+    // Started again by the manager: stopped or started from the beginning.
+    [
+      "restarting",
+      ["$(debug-stop) Stop", "$(debug-restart) Restart", "$(output) Logs"],
+    ],
     ["missing", ["$(cloud-upload) Apply"]],
   ];
   for (const [state, buttons] of AS_IT_IS) {
@@ -1392,6 +1424,145 @@ try {
   );
   delete process.env.RBM_FAKE_STATE;
   delete process.env.RBM_FAKE_NAME;
+  await commands.get("rbm.refresh")();
+
+  // What the view and the bar say of a health check, and of a service the manager starts again.
+  const shownBy = async (state, health) => {
+    process.env.RBM_FAKE_STATE = state;
+    if (health) process.env.RBM_FAKE_HEALTH = health;
+    await commands.get("rbm.refresh")();
+    delete process.env.RBM_FAKE_STATE;
+    delete process.env.RBM_FAKE_HEALTH;
+    const [root] = tree.getChildren();
+    const [service] = tree.getChildren(root);
+    const item = bars[0];
+    return {
+      row: tree.getTreeItem(service),
+      root: tree.getTreeItem(root),
+      bar: {
+        text: item.text,
+        tooltip: item.tooltip,
+        color: item.backgroundColor?.id ?? "",
+      },
+    };
+  };
+  const healthy = await shownBy("active", "healthy");
+  check(
+    "a service that passes its check says so next to its name, in its tooltip and on the root",
+    healthy.row.description === "running · healthy" &&
+      healthy.row.iconPath.id === "circle-filled" &&
+      healthy.row.iconPath.color.id === "testing.iconPassed" &&
+      healthy.row.tooltip.value.includes(
+        "talker.service: running (running), enabled, up 5m",
+      ) &&
+      healthy.row.tooltip.value.includes("\n\nHealthy") &&
+      healthy.root.description === "1/1 running" &&
+      healthy.bar.text === "$(rocket) RBM 1/1" &&
+      healthy.bar.color === "",
+    show([
+      healthy.row.description,
+      healthy.row.tooltip.value.slice(-60),
+      healthy.root.description,
+      healthy.bar,
+    ]),
+  );
+  const starting = await shownBy("active", "starting");
+  check(
+    "one whose check is still waiting says that",
+    starting.row.description === "running · starting" &&
+      starting.row.tooltip.value.includes("\n\nBecoming healthy") &&
+      starting.bar.text === "$(rocket) RBM 1/1",
+    show([starting.row.description, starting.bar]),
+  );
+  const unhealthy = await shownBy("active", "unhealthy");
+  check(
+    "one that runs and fails its check is marked so, with what fails; the bar counts it",
+    unhealthy.row.description === "running · unhealthy" &&
+      unhealthy.row.iconPath.color.id === "testing.iconErrored" &&
+      unhealthy.row.tooltip.value.includes(
+        "Unhealthy: the line `EtherCAT connected` is not in the log",
+      ) &&
+      unhealthy.row.tooltip.value.includes(
+        "the line `EtherCAT connected` is not in the log · rbm logs talker",
+      ) &&
+      unhealthy.root.description === "1/1 running, 1 unhealthy" &&
+      unhealthy.bar.text === "$(warning) RBM 1/1 (1 unhealthy)" &&
+      unhealthy.bar.tooltip ===
+        "1 of 1 services running, 1 failing their health check. Show the services." &&
+      unhealthy.bar.color === "statusBarItem.warningBackground",
+    show([
+      unhealthy.row.description,
+      unhealthy.row.tooltip.value,
+      unhealthy.bar,
+    ]),
+  );
+  const failed = await shownBy("failed");
+  check(
+    "one that failed says how its last run ended and how often it was started again; the bar counts it failed",
+    failed.row.contextValue === "service failed" &&
+      failed.row.description === "failed" &&
+      failed.row.iconPath.color.id === "testing.iconFailed" &&
+      failed.row.tooltip.value.includes(
+        "talker.service: failed (failed), enabled, exit status 3, restarted 3 times",
+      ) &&
+      failed.row.tooltip.value.includes(
+        "\n\nexit status 3, restarted 3 times · rbm logs talker",
+      ) &&
+      failed.bar.text === "$(error) RBM 0/1 (1 failed)" &&
+      failed.bar.tooltip ===
+        "0 of 1 services running, 1 failed. Show the services." &&
+      failed.bar.color === "statusBarItem.errorBackground",
+    show([failed.row.description, failed.row.tooltip.value, failed.bar]),
+  );
+  const sick = await shownBy("failed", "unhealthy");
+  check(
+    "one that failed and fails its check says both, and the bar counts it failed and unhealthy",
+    sick.row.description === "failed" &&
+      sick.row.tooltip.value.includes(
+        "Unhealthy: the line `EtherCAT connected` is not in the log",
+      ) &&
+      sick.row.tooltip.value.includes(
+        "\n\nthe line `EtherCAT connected` is not in the log · rbm logs talker",
+      ) &&
+      sick.bar.tooltip ===
+        "0 of 1 services running, 1 failed, 1 unhealthy. Show the services.",
+    show([sick.row.tooltip.value, sick.bar]),
+  );
+  const restarting = await shownBy("restarting");
+  check(
+    "one the manager starts again is said so, with the signal that cut its last run; the bar counts it among the failed",
+    restarting.row.contextValue === "service restarting" &&
+      restarting.row.description === "restarting" &&
+      restarting.row.iconPath.id === "sync" &&
+      restarting.row.tooltip.value.includes(
+        "talker.service: restarting (auto-restart), enabled, up 4s, signal 9, restarted 15 times",
+      ) &&
+      restarting.bar.text === "$(error) RBM 0/1 (1 failed)" &&
+      restarting.bar.tooltip ===
+        "0 of 1 services running, 1 failed, 1 of them restarting. Show the services.",
+    show([
+      restarting.row.description,
+      restarting.row.tooltip.value,
+      restarting.bar,
+    ]),
+  );
+  process.env.RBM_FAKE_HEALTH = "unhealthy";
+  await commands.get("rbm.refresh")();
+  lenses = lensesOf();
+  check(
+    "a service that runs and fails its check keeps the buttons of one that runs",
+    show(titles(lenses)) ===
+      show([
+        ...TOP,
+        "$(debug-stop) Stop",
+        "$(debug-restart) Restart",
+        "$(output) Logs",
+        "$(ellipsis) More",
+        "$(add) Environment",
+      ]),
+    titles(lenses).join(" | "),
+  );
+  delete process.env.RBM_FAKE_HEALTH;
   await commands.get("rbm.refresh")();
 
   // Add Environment Variable: into the inline table of the service.
@@ -1445,6 +1616,363 @@ try {
     show(script.prompts.slice(-2)),
   );
 
+  // A file as the latest rbm reads it, outside the family: the sections of launchd and of apply, and a health check.
+  fs.mkdirSync(`${ROOT}/standalone`);
+  const MAC = `[launchd]
+plist_dir = "/Library/LaunchDaemons"
+
+[apply]
+confirm_sec = 5
+
+[[services]]
+name = "talker"
+command = "ros2 run demo_nodes_cpp talker"
+healthcheck.test = ["LOG", "EtherCAT connected"]
+healthcheck.interval = "5s"
+
+[services.environment]
+ROS_DOMAIN_ID = 7
+`;
+  fs.writeFileSync(`${ROOT}/standalone/rbm.toml`, MAC);
+  const mac = await openTextDocument(Uri.file(`${ROOT}/standalone/rbm.toml`));
+  await window.showTextDocument(mac);
+  const macAt = (needle) =>
+    mac.positionAt(mac.getText().indexOf(needle) + needle.length);
+  const completionAt = async (document, position) =>
+    (await vscode.providers.completion.provider.provideCompletionItems(
+      document,
+      position,
+    )) ?? [];
+  const messagesOf = (document) =>
+    (vscode.diagnostics.get(document.uri.toString()) ?? []).map((one) => [
+      one.message,
+      document.getText().split("\n")[one.range.start.line],
+    ]);
+  check(
+    "a file for launchd with a health check is refused by nothing",
+    messagesOf(mac).length === 0,
+    show(messagesOf(mac)),
+  );
+  check(
+    "its outline has the two sections and the service with its check and its variables",
+    show(
+      names(vscode.providers.symbols.provider.provideDocumentSymbols(mac)),
+    ) ===
+      show([
+        "launchd(plist_dir)",
+        "apply(confirm_sec)",
+        "talker(name,command,healthcheck.test,healthcheck.interval,environment)",
+      ]),
+    names(vscode.providers.symbols.provider.provideDocumentSymbols(mac)).join(
+      " | ",
+    ),
+  );
+  const logDir = await completionAt(mac, macAt("[launchd]\n"));
+  check(
+    "in [launchd] the other setting is offered, and confirm_sec its numbers",
+    show(
+      logDir.map((one) => [one.label, one.insertText ?? null, one.detail]),
+    ) === show([["log_dir", null, "path, default `/Library/Logs/rbm`"]]) &&
+      show(
+        (await completionAt(mac, macAt("confirm_sec = "))).map(
+          (one) => one.label,
+        ),
+      ) === show(["0", "2", "5"]),
+    show(logDir.map((one) => [one.label, one.detail])),
+  );
+  const hoverOn = (needle) =>
+    vscode.providers.hover.provider.provideHover(mac, macAt(needle));
+  check(
+    "hover says what the sections and their settings are for",
+    hoverOn("[launch")?.contents.value.includes(
+      "For macOS, where launchd runs the services",
+    ) &&
+      hoverOn("confirm_se")?.contents.value.includes("Defaults to `2`.") &&
+      hoverOn("plist_di")?.contents.value.includes(
+        "Defaults to `/Library/LaunchDaemons`.",
+      ) &&
+      hoverOn('healthcheck.test = ["LO')?.contents.value.startsWith("**LOG**"),
+    show([
+      hoverOn("[launch")?.contents.value.slice(0, 90),
+      hoverOn('healthcheck.test = ["LO')?.contents.value.slice(0, 60),
+    ]),
+  );
+  // In a file for systemd, the keys of the [Unit] section that rbm does not write itself.
+  fs.mkdirSync(`${ROOT}/unit`);
+  const UNIT = `[systemd]
+unit_dir = "/etc/systemd/system"
+
+[[services]]
+name = "talker"
+command = "ros2 run demo_nodes_cpp talker"
+unit.After = "network-online.target"
+unit.
+`;
+  fs.writeFileSync(`${ROOT}/unit/rbm.toml`, UNIT);
+  const unit = await openTextDocument(Uri.file(`${ROOT}/unit/rbm.toml`));
+  // Right after the dot of the half-written key.
+  const unitKeys = await completionAt(unit, unit.positionAt(UNIT.length - 1));
+  const afterKey = vscode.providers.hover.provider.provideHover(
+    unit,
+    unit.positionAt(UNIT.indexOf("unit.Af") + 7),
+  );
+  check(
+    "after `unit.` the keys of the [Unit] section are offered that rbm does not write itself; hover says where systemd takes them",
+    show(unitKeys.map((one) => one.label)) ===
+      show([
+        "After",
+        "AssertPathExists",
+        "Before",
+        "BindsTo",
+        "ConditionPathExists",
+        "ConditionPathExistsGlob",
+        "Conflicts",
+        "Documentation",
+        "OnFailure",
+        "PartOf",
+        "StartLimitIntervalSec",
+        "Wants",
+      ]) &&
+      // rbm refuses nothing; the half-written key is TOML's own word.
+      messagesOf(unit).every(([, line]) => line === "unit.") &&
+      afterKey?.contents.value ===
+        '`After = "network-online.target"`\n\n---\nA key of the `[Unit]` section of the unit, as systemd takes it, after the lines rbm writes.',
+    show([
+      unitKeys.map((one) => one.label),
+      messagesOf(unit),
+      afterKey?.contents.value,
+    ]),
+  );
+  // What rbm refuses in such a file.
+  const type = async (document, text) => {
+    document.text = text;
+    changed.fire({ document, contentChanges: [], reason: 0 });
+    await sleep(450);
+  };
+  await type(
+    mac,
+    '[systemd]\nunit_dir = "/x"\n\n[launchd]\nplist_dir = "/y"\n',
+  );
+  check(
+    "a file with a [systemd] section and a [launchd] one is refused: it is for one manager",
+    show(messagesOf(mac)) ===
+      show([
+        [
+          "the file has a `[systemd]` section and a `[launchd]` one: it is for one manager",
+          "[launchd]",
+        ],
+      ]),
+    show(messagesOf(mac)),
+  );
+  const sorted = (document) => [...messagesOf(document)].sort();
+  await type(
+    mac,
+    MAC.replace(
+      'healthcheck.interval = "5s"\n',
+      'healthcheck.interval = "5s"\nrestart = "on-abort"\noptions.Nice = -10\nunit.After = "network-online.target"\n',
+    ),
+  );
+  check(
+    "in a file for launchd what is systemd's is refused, and the policies it does not have",
+    show(sorted(mac)) ===
+      show(
+        [
+          [
+            'talker: `restart = "on-abort"` is a policy of systemd; under launchd it is always, on-failure or never',
+            'restart = "on-abort"',
+          ],
+          [
+            "talker: `options` are settings of systemd; launchd has none, `Nice` included",
+            "options.Nice = -10",
+          ],
+          [
+            "talker: `unit.After` is a key of systemd's `[Unit]` section; launchd has none",
+            'unit.After = "network-online.target"',
+          ],
+        ].sort(),
+      ),
+    show(messagesOf(mac)),
+  );
+  await type(
+    mac,
+    MAC.replace("confirm_sec = 5", "confirm_sec = 601").replace(
+      'healthcheck.test = ["LOG", "EtherCAT connected"]',
+      'healthcheck.test = ["LOG", "up", "again"]',
+    ),
+  );
+  check(
+    "and what is out of bounds, all of it at once where rbm stops at the first",
+    show(sorted(mac)) ===
+      show(
+        [
+          ["`confirm_sec` is 601, and at most 600", "confirm_sec = 601"],
+          [
+            '`LOG` takes one line, as `["LOG", "EtherCAT connected"]`',
+            'healthcheck.test = ["LOG", "up", "again"]',
+          ],
+        ].sort(),
+      ),
+    show(messagesOf(mac)),
+  );
+  await type(mac, MAC);
+  check(
+    "mended, nothing is refused",
+    messagesOf(mac).length === 0,
+    show(messagesOf(mac)),
+  );
+
+  // The health check from the More list of this service.
+  const editMac = () => commands.get("rbm.service.edit")(mac.uri.toString());
+  const pickHealth = (list) =>
+    list.find((one) => one.label === "$(heart) healthcheck");
+  script.picks.push(pickHealth);
+  script.picks.push(() => undefined);
+  await editMac();
+  const healthList = script.prompts.find(
+    (one) => one.placeHolder === "What makes it healthy?",
+  );
+  check(
+    "the health check is a list of its keys with what the file says, and a way to take it out",
+    healthList?.pick === "Edit Service: talker" &&
+      show(healthList.items) ===
+        show([
+          "$(heart) test",
+          "$(heart) interval",
+          "$(heart) timeout",
+          "$(heart) retries",
+          "$(heart) start_period",
+          "$(close) Take the check out of this service",
+        ]) &&
+      show(healthList.descriptions.slice(0, 2)) ===
+        show(['["LOG", "EtherCAT connected"]', '"5s"']),
+    show(healthList),
+  );
+  // Leaving that list writes nothing.
+  check("leaving the list of the check writes nothing", MAC === mac.getText());
+  script.picks.push(pickHealth);
+  script.picks.push((list) =>
+    list.find((one) => one.label.includes("Take the check out")),
+  );
+  await editMac();
+  check(
+    "the check goes with its lines, and apply is offered",
+    mac.getText() ===
+      MAC.replace(
+        'healthcheck.test = ["LOG", "EtherCAT connected"]\nhealthcheck.interval = "5s"\n',
+        "",
+      ) &&
+      script.prompts.some(
+        (one) =>
+          one.kind === "info" &&
+          one.message ===
+            "talker: healthcheck taken out. rbm apply brings it to the unit." &&
+          show(one.words) === show(["Apply"]),
+      ),
+    show([mac.getText().split("\n").slice(4, 10), script.prompts.at(-1)]),
+  );
+  script.picks.push(pickHealth);
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(heart) test"),
+  );
+  script.picks.push((list) => list.find((one) => one.label === "PORT"));
+  script.inputs.push("8765");
+  await editMac();
+  const commandsList = script.prompts.find(
+    (one) => one.placeHolder === "The command of the check",
+  );
+  check(
+    "a new check takes its command from the list, then what the command takes",
+    commandsList?.pick === "talker: healthcheck.test" &&
+      show(commandsList?.items) ===
+        show([
+          "CMD",
+          "CMD-SHELL",
+          "LOG",
+          "PORT",
+          "URL",
+          "ROS1-NODE",
+          "ROS1-TOPIC",
+          "ROS1-SERVICE",
+          "ROS2-NODE",
+          "ROS2-TOPIC",
+          "ROS2-SERVICE",
+          "ROS2-ACTION",
+        ]) &&
+      script.prompts.some(
+        (one) =>
+          one.kind === "input" &&
+          one.input === "talker: healthcheck.test" &&
+          one.prompt ===
+            "A port that answers: a number for this machine, or `HOST:PORT`.",
+      ) &&
+      mac
+        .getText()
+        .includes(
+          'ros2 run demo_nodes_cpp talker"\nhealthcheck.test = ["PORT", 8765]\n\n[services.environment]',
+        ) &&
+      script.prompts.some(
+        (one) =>
+          one.kind === "info" &&
+          one.message ===
+            'talker: healthcheck.test = ["PORT", 8765]. rbm apply brings it to the unit, and waits for the service to be healthy.',
+      ),
+    show([commandsList?.items, mac.getText().split("\n").slice(4, 10)]),
+  );
+  // Leaving the box of what the command takes writes nothing more.
+  script.picks.push(pickHealth);
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(heart) test"),
+  );
+  script.picks.push((list) => list.find((one) => one.label === "LOG"));
+  script.inputs.push(undefined);
+  const asItWas = mac.getText();
+  await editMac();
+  check(
+    "leaving the box of the command writes nothing",
+    mac.getText() === asItWas,
+  );
+  script.picks.push(pickHealth);
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(heart) interval"),
+  );
+  script.inputs.push("30s");
+  await editMac();
+  check(
+    "a duration of the check goes under the line of its test, in quotes",
+    mac
+      .getText()
+      .includes(
+        'healthcheck.test = ["PORT", 8765]\nhealthcheck.interval = "30s"\n',
+      ),
+    show(mac.getText().split("\n").slice(4, 10)),
+  );
+  // What is refused as rbm refuses it, before it is written.
+  let thrown = null;
+  script.picks.push(pickHealth);
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(heart) interval"),
+  );
+  script.inputs.push((options) => {
+    thrown = options.validateInput("x") ?? null;
+    return undefined;
+  });
+  await editMac();
+  check(
+    "a duration that is none is refused in the box, in the words of the file's diagnostics",
+    thrown === "A duration, as `30s`, `5m`, `1m30s` or `2h`" &&
+      mac.getText().includes('healthcheck.interval = "30s"'),
+    show(thrown),
+  );
+  check(
+    "what was written is refused by nothing",
+    messagesOf(mac).length === 0,
+    show(messagesOf(mac)),
+  );
+  // The two files outside the family are closed, so the family is the workspace's alone again.
+  closeTextDocument(mac);
+  closeTextDocument(unit);
+  await window.showTextDocument(doc);
+
   // More: the settings of the service from a list, each with what it has.
   const edit = () =>
     commands.get("rbm.service.edit")(
@@ -1481,8 +2009,12 @@ try {
         "$(home) home",
         "$(file-code) source_scripts",
         "$(server-environment) environment",
-      ]),
-    show(listed?.items),
+        "What makes it healthy",
+        "$(heart) healthcheck",
+      ]) &&
+      listed?.descriptions[listed.items.indexOf("$(heart) healthcheck")] ===
+        "not set",
+    show([listed?.items, listed?.descriptions]),
   );
   check(
     "a typed command is written where the command is written",
@@ -1626,6 +2158,72 @@ try {
       asked_.some((t) => t.includes("Add a Service: referee_launch.py")),
     show(asked_),
   );
+  // A workspace that is not built: a build is offered, and the packages are looked for again.
+  process.env.RBM_FAKE_BUILT = "0";
+  script.buttons.push((words) => {
+    delete process.env.RBM_FAKE_BUILT;
+    return words[0];
+  });
+  script.picks.push(
+    (list) => list[0],
+    (list) => [list[0]],
+    (list) => list[0],
+  );
+  script.inputs.push("/dev/ttyUSB2", "referee_two", "Referees twice");
+  count = calls().length;
+  await commands.get("rbm.add")(doc.uri.toString());
+  made = calls().slice(count);
+  check(
+    "in a workspace that is not built the wizard offers a build, runs it without root, and goes on with what was built",
+    script.prompts.some(
+      (one) =>
+        one.kind === "warning" &&
+        one.message ===
+          `${ROOT}/ws is not built: its packages are found in what colcon installs. Build it now?` &&
+        show(one.words) === show(["Build with colcon"]),
+    ) &&
+      made.some(
+        (c) => c[1] === "build" && c[2] === "" && c[0] === `${ROOT}/ws`,
+      ) &&
+      made.filter((c) => c[1] === "add --list").length === 2 &&
+      made.some(
+        (c) =>
+          c[1] ===
+          "add referee --launch referee_launch.py --argument serial_port:=/dev/ttyUSB2 --name referee_two --description Referees twice --yes",
+      ),
+    show([
+      made.map((c) => c.slice(0, 3)),
+      script.prompts.filter((one) => one.kind === "warning").slice(-1),
+    ]),
+  );
+  // A way that runs a node: one of the parameter files of its package may be chosen.
+  script.picks.push(
+    (list) => list[0],
+    (list) => list.filter((one) => one.label.includes("Run ")),
+    (list) => list.find((one) => one.label.includes("referee_slow")),
+  );
+  script.inputs.push("referee_node", "Referees slowly");
+  count = calls().length;
+  await commands.get("rbm.add")(doc.uri.toString());
+  made = calls().slice(count);
+  const params = script.prompts.find(
+    (one) => one.placeHolder === "A parameter file for the node?",
+  );
+  check(
+    "a way that runs a node asks which parameter file of its package it reads, and gives it to rbm",
+    made.some(
+      (c) =>
+        c[1] ===
+        "add referee --run referee_node --params-file config/referee_slow.yaml --name referee_node --description Referees slowly --yes",
+    ) &&
+      show(params?.items) ===
+        show([
+          "$(circle-outline) No parameter file",
+          "$(file-code) config/referee.yaml",
+          "$(file-code) config/referee_slow.yaml",
+        ]),
+    show([made.map((c) => c[1]), params]),
+  );
 
   // The status bar and the reads of the status.
   await commands.get("rbm.refresh")();
@@ -1643,6 +2241,195 @@ try {
       bar.command === "rbm.services.focus" &&
       bar.shown,
     `${bar?.text} ${bar?.command}`,
+  );
+
+  // rbm doctor: the checks from a list, with what to do about the one picked.
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(error) talker.service"),
+  );
+  script.buttons.push((words) => words[0]);
+  count = calls().length;
+  await commands.get("rbm.doctor")(ws.toString());
+  made = calls().slice(count);
+  const doctorList = script.prompts.find(
+    (one) => one.pick === "rbm doctor: 3 ok, 1 warnings, 1 errors",
+  );
+  check(
+    "rbm doctor lists the checks with how each came out; what its help says to run is offered, and runs",
+    made.some(
+      (c) => c[1] === "doctor --json" && c[0] === `${ROOT}/ws` && c[2] === "",
+    ) &&
+      made.some((c) => c[1] === "apply") &&
+      doctorList?.placeHolder === "The machine and the file, checked" &&
+      show(doctorList?.items) ===
+        show([
+          "$(pass) manager",
+          "$(pass) ros",
+          "$(warning) commands",
+          "$(error) talker.service",
+          "$(pass) variables",
+        ]) &&
+      show(doctorList?.descriptions) ===
+        show([
+          "systemd 255 is running",
+          "ROS 2 Jazzy at /opt/ros/jazzy",
+          "1 command of the services is not on this machine",
+          "talker.service is not installed: its unit file is missing",
+          "no variable of the services is unset",
+        ]) &&
+      script.prompts.some(
+        (one) =>
+          one.kind === "info" &&
+          one.message ===
+            "talker.service: talker.service is not installed: its unit file is missing. Run `rbm apply`" &&
+          show(one.words) === show(["Apply", "Show Output"]),
+      ),
+    show([
+      made.map((c) => c.slice(0, 3)),
+      doctorList,
+      script.prompts.slice(-2),
+    ]),
+  );
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(warning) commands"),
+  );
+  script.buttons.push(() => undefined);
+  await commands.get("rbm.doctor")(ws.toString());
+  check(
+    "a check with nothing to run from here offers the Output alone",
+    script.prompts.at(-1).message ===
+      "commands: 1 command of the services is not on this machine. Build the workspace for a package of its own, or source the ROS that has the rest" &&
+      show(script.prompts.at(-1).words) === show(["Show Output"]),
+    show(script.prompts.at(-1)),
+  );
+  process.env.RBM_FAKE_FAIL = "doctor";
+  script.buttons.push(() => undefined);
+  await commands.get("rbm.doctor")(ws.toString());
+  delete process.env.RBM_FAKE_FAIL;
+  check(
+    "a doctor that did not run is said as rbm said it",
+    script.prompts.at(-1).message ===
+      "rbm doctor did not do: error: doctor is refused by the fake" &&
+      show(script.prompts.at(-1).words) === show(["Show Output"]),
+    show(script.prompts.at(-1)),
+  );
+
+  // The defaults of colcon build, one option at a time: read first, then written where colcon reads them.
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(layers) --parallel-workers"),
+  );
+  script.inputs.push("8");
+  count = calls().length;
+  await commands.get("rbm.set.build")();
+  made = calls().slice(count);
+  const option = script.prompts.find(
+    (one) => one.placeHolder === "Which default of colcon build?",
+  );
+  const workers = script.prompts.find(
+    (one) => one.input === "rbm set build: --parallel-workers",
+  );
+  check(
+    "rbm set build offers the options, reads what the defaults say now, and writes what is typed, without root",
+    option?.pick === "rbm set build" &&
+      show(option?.items) ===
+        show([
+          "$(link) --symlink-install",
+          "$(split-horizontal) --merge-install",
+          "$(debug-continue) --continue-on-error",
+          "$(run-all) --executor",
+          "$(layers) --parallel-workers",
+          "$(tools) --cmake-args",
+          "$(target) --cmake-target",
+        ]) &&
+      made.some((c) => c[1] === "set build" && c[0] === homedir()) &&
+      made.some(
+        (c) =>
+          c[1] === "set build --parallel-workers 8" &&
+          c[0] === homedir() &&
+          c[2] === "",
+      ) &&
+      workers?.value === "4" &&
+      workers?.prompt ===
+        "The most packages built at once, 0 for no limit; empty takes the option out of the defaults" &&
+      script.prompts.at(-1).kind === "info" &&
+      script.prompts.at(-1).message ===
+        "Wrote --parallel-workers 8 into the defaults of colcon build",
+    show([
+      option?.items,
+      workers,
+      made.map((c) => c.slice(0, 3)),
+      script.prompts.at(-1),
+    ]),
+  );
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(link) --symlink-install"),
+  );
+  script.picks.push((list) => list.find((one) => one.label === "off"));
+  await commands.get("rbm.set.build")();
+  const onOff = script.prompts.find((one) => one.placeHolder === "On or off?");
+  check(
+    "a switch is picked on or off, with what it is now marked; off takes it out of the defaults",
+    show(onOff?.items) === show(["on", "off"]) &&
+      show(onOff?.descriptions) ===
+        show([
+          "write the option into the defaults, as it is",
+          "take the option out of them",
+        ]) &&
+      calls().some((c) => c[1] === "set build --symlink-install OFF") &&
+      script.prompts.at(-1).message ===
+        "Took --symlink-install out of the defaults of colcon build",
+    show([onOff, script.prompts.at(-1)]),
+  );
+
+  // systemd on in WSL, and the CLI upgraded: asked first, then run with root.
+  script.buttons.push(() => undefined);
+  count = calls().length;
+  await commands.get("rbm.set.wsl")();
+  check(
+    "rbm set wsl asks before it writes, and nothing runs when it is not said",
+    calls().length === count &&
+      script.prompts.at(-1).message ===
+        "Turn systemd on in WSL? It is written into /etc/wsl.conf, and WSL is restarted for it." &&
+      show(script.prompts.at(-1).words) === show(["Turn On"]),
+    show(script.prompts.at(-1)),
+  );
+  script.buttons.push((words) => words[0]);
+  count = calls().length;
+  await commands.get("rbm.set.wsl")();
+  made = calls().slice(count);
+  check(
+    "said, rbm set wsl runs with the password, and what is left to do is said",
+    made.some(
+      (c) =>
+        c[1] === "set wsl" && c[2] === "askpass password" && c[0] === homedir(),
+    ) &&
+      script.prompts.at(-1).message ===
+        "systemd is on in WSL: restart WSL for it",
+    show([made.map((c) => c.slice(0, 3)), script.prompts.at(-1)]),
+  );
+  script.buttons.push(() => undefined);
+  count = calls().length;
+  await commands.get("rbm.upgrade")();
+  check(
+    "rbm upgrade asks before it changes the machine",
+    calls().length === count &&
+      script.prompts.at(-1).message ===
+        "Upgrade the rbm on this machine to its latest release?" &&
+      show(script.prompts.at(-1).words) === show(["Upgrade"]),
+    show(script.prompts.at(-1)),
+  );
+  const versions = calls().filter((c) => c[1] === "--version").length;
+  script.buttons.push((words) => words[0]);
+  count = calls().length;
+  await commands.get("rbm.upgrade")();
+  made = calls().slice(count);
+  check(
+    "said, rbm upgrade runs with the password, the version is looked for again, and it is said",
+    made.some((c) => c[1] === "upgrade" && c[2] === "askpass password") &&
+      made.filter((c) => c[1] === "--version").length === 1 &&
+      calls().filter((c) => c[1] === "--version").length === versions + 1 &&
+      script.prompts.at(-1).message === "Upgraded rbm",
+    show([made.map((c) => c.slice(0, 3)), script.prompts.at(-1)]),
   );
 
   // The debug configuration.
@@ -2033,14 +2820,44 @@ try {
     { uri: Uri.file(`${ROOT}/ws2`), name: "ws2", index: 1 },
   ];
   await commands.get("rbm.refresh")();
-  script.picks.push((list) => list[0]);
+  // What goes into the file is asked: the example of rbm, the two demo nodes of ROS 2, or a short file.
+  const KINDS = [
+    ["$(note) The example of rbm", "init"],
+    ["$(rocket) The two demo nodes of ROS 2", "init --demo"],
+    ["$(file) A short file", "init --minimal"],
+  ];
+  for (const [label, ran] of KINDS) {
+    script.picks.push((list) => list.find((one) => one.label === label));
+    count = calls().length;
+    await commands.get("rbm.init")();
+    made = calls()
+      .slice(count)
+      .filter((c) => c[1].startsWith("init"));
+    check(
+      `rbm init runs in the folder that has no rbm.toml above it, as picked: ${ran}`,
+      made.length === 1 &&
+        made[0][1] === ran &&
+        made[0][0] === `${ROOT}/ws2` &&
+        made[0][2] === "",
+      show(made),
+    );
+  }
+  const kindList = script.prompts.find(
+    (one) => one.placeHolder === "What goes into the file?",
+  );
+  check(
+    "what goes into the file is picked from three",
+    kindList?.pick === "Create rbm.toml" &&
+      show(kindList?.items) === show(KINDS.map((one) => one[0])),
+    show(kindList),
+  );
+  script.picks.push(() => undefined);
   count = calls().length;
   await commands.get("rbm.init")();
-  made = calls().slice(count);
   check(
-    "rbm init runs in the folder that has no rbm.toml above it, for the one picked",
-    made.some((c) => c[1] === "init" && c[0] === `${ROOT}/ws2`),
-    show(made),
+    "with no kind picked, nothing is written",
+    calls().length === count,
+    show(calls().slice(count)),
   );
   check(
     "the one in a workspace already is said, not asked",

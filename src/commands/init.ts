@@ -1,5 +1,6 @@
 /**
- * `rbm init` for a folder of the window that has no rbm.toml at or above it.
+ * `rbm init` for a folder of the window that has no rbm.toml at or above it:
+ * the example of rbm, the two demo nodes of ROS 2, or a short file.
  */
 
 import * as vscode from "vscode";
@@ -12,6 +13,37 @@ import type { Tools } from "./tools.ts";
 /** The directory a picked item stands for. */
 interface Folder extends vscode.QuickPickItem {
   directory: string;
+}
+
+/** What `rbm init` writes into the file: by the flags it is given. */
+interface Kind extends vscode.QuickPickItem {
+  flags: string[];
+}
+
+const KINDS: Kind[] = [
+  {
+    label: "$(note) The example of rbm",
+    description: "the sections of the file, with an example service",
+    flags: [],
+  },
+  {
+    label: "$(rocket) The two demo nodes of ROS 2",
+    description: "talker and listener, as ros2 launch demo_nodes_cpp runs them",
+    flags: ["--demo"],
+  },
+  {
+    label: "$(file) A short file",
+    description: "one example service and the sections, nothing else",
+    flags: ["--minimal"],
+  },
+];
+
+/** What goes into the file, picked; undefined when the question was left. */
+function kind(): Thenable<Kind | undefined> {
+  return vscode.window.showQuickPick(KINDS, {
+    title: "Create rbm.toml",
+    placeHolder: "What goes into the file?",
+  });
 }
 
 export class Init {
@@ -59,11 +91,16 @@ export class Init {
             placeHolder: "In which folder?",
           });
     if (!picked) return;
+    const chosen = await kind();
+    if (!chosen) return;
     const directory = picked.directory;
-    const outcome: Outcome = await this.tools.runner.run(["init"], {
-      cwd: directory,
-      title: `rbm init in ${picked.label}`,
-    });
+    const outcome: Outcome = await this.tools.runner.run(
+      ["init", ...chosen.flags],
+      {
+        cwd: directory,
+        title: `rbm init in ${picked.label}`,
+      },
+    );
     if (outcome.code === 0) {
       await this.open(directory);
       return;
@@ -74,15 +111,18 @@ export class Init {
     }
     // A file is there already: it is written anew only when that is said.
     const choice = await vscode.window.showWarningMessage(
-      `${directory}/${FILE} is there already. Write it anew, with the example of rbm init?`,
+      `${directory}/${FILE} is there already. Write it anew, with ${chosen.label.replace(/^\$\([^)]*\) /, "").toLowerCase()}?`,
       { modal: true },
       "Write Anew",
     );
     if (choice !== "Write Anew") return;
-    const again: Outcome = await this.tools.runner.run(["init", "--force"], {
-      cwd: directory,
-      title: `rbm init in ${picked.label}`,
-    });
+    const again: Outcome = await this.tools.runner.run(
+      ["init", ...chosen.flags, "--force"],
+      {
+        cwd: directory,
+        title: `rbm init in ${picked.label}`,
+      },
+    );
     if (again.code === 0) await this.open(directory);
     else await report(again, "init", this.tools.log);
   };

@@ -20,7 +20,13 @@ import {
   owns,
   setting,
 } from "./file.ts";
-import { type Setting, fieldsAt } from "./schema.ts";
+import {
+  type Command,
+  type Setting,
+  OWN_KEYS,
+  SAID_OF,
+  fieldsAt,
+} from "./schema.ts";
 
 export interface Info {
   /** The word the information is about. */
@@ -122,6 +128,8 @@ export function hoverAt(file: RbmFile, at: number): Info | null {
 
   // A part of the key: the setting it names, a variable, or a setting of a unit.
   const part = partAt(entry, at);
+  // As it is written, quotes and all.
+  const raw = entry.value?.raw ?? "";
   if (part) {
     const index = entry.parts.indexOf(part);
     const fields = fieldsAt([...path, ...names.slice(0, index)]);
@@ -129,7 +137,14 @@ export function hoverAt(file: RbmFile, at: number): Info | null {
     if (fields.kind === "unit") {
       return {
         span: part,
-        markdown: `\`${part.name} = ${textOf(entry.value)}\`\n\n---\nA setting of the \`[Service]\` section of the unit, as systemd takes it.`,
+        markdown: `\`${part.name} = ${raw}\`\n\n---\nA setting of the \`[Service]\` section of the unit, as systemd takes it.`,
+      };
+    }
+    if (fields.kind === "unit-keys") {
+      const own = part.name in OWN_KEYS ? ` ${OWN_KEYS[part.name]}.` : "";
+      return {
+        span: part,
+        markdown: `\`${part.name} = ${raw}\`\n\n---\nA key of the \`[Unit]\` section of the unit, as systemd takes it, after the lines rbm writes.${own}`,
       };
     }
     const field =
@@ -147,10 +162,22 @@ export function hoverAt(file: RbmFile, at: number): Info | null {
       : null;
   }
 
-  // A value: the service a name refers to, and the unit a name becomes.
+  // A value: the command of a health check, the service a name refers to, and the unit a name becomes.
   const value = entry.value;
   if (!value || at < value.start || at > value.end) return null;
   const last = names.at(-1);
+  const checked = path.at(-1) === "healthcheck" || names[0] === "healthcheck";
+  if (last === "test" && checked && value.kind === "array") {
+    const word = value.items[0];
+    const command =
+      word && word.start <= at && at <= word.end ? scalar(word) : null;
+    return command && command in SAID_OF
+      ? {
+          span: word,
+          markdown: `**${command}**\n\n${SAID_OF[command as Command]}`,
+        }
+      : null;
+  }
   if (last === "requires" && value.kind === "array") {
     const item = value.items.find((one) => one.start <= at && at <= one.end);
     const name = item ? scalar(item) : null;

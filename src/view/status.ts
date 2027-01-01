@@ -12,13 +12,19 @@ export function key(file: string | null, name: string): string {
   return `${file ?? ""}|${name}`;
 }
 
+/** What a service, a workspace or the family counts. */
+export interface Count extends Summary {
+  /** Services running whose check fails. */
+  unhealthy: number;
+}
+
 export interface Snapshot {
   /** The services by their file and name. */
   services: Map<string, ServiceStatus>;
   /** The services by name alone, where only one of the family has it. */
   named: Map<string, ServiceStatus>;
   /** The counts of each workspace that declares services. */
-  workspaces: Map<string, Summary>;
+  workspaces: Map<string, Count>;
   /** Why nothing could be read, when nothing could. */
   problem: string | null;
   /** When it was read; 0 while nothing was. */
@@ -31,6 +37,17 @@ export const NOTHING: Snapshot = {
   workspaces: new Map(),
   problem: null,
   at: 0,
+};
+
+/** Nothing counted yet. */
+const NOTHING_COUNTED: Count = {
+  services: 0,
+  active: 0,
+  inactive: 0,
+  failed: 0,
+  restarting: 0,
+  changing: 0,
+  unhealthy: 0,
 };
 
 /** The directory a file is in. */
@@ -94,7 +111,7 @@ export class Status implements vscode.Disposable {
 
   private async read(): Promise<Snapshot> {
     const services = new Map<string, ServiceStatus>();
-    const workspaces = new Map<string, Summary>();
+    const workspaces = new Map<string, Count>();
     let problem: string | null = null;
     const reads = this.polls().map(async (cwd) => {
       const outcome = await this.runner.ask(["status", "--json"], cwd);
@@ -115,18 +132,17 @@ export class Status implements vscode.Disposable {
     const duplicates = new Set<string>();
     for (const service of services.values()) {
       const file = directory(service.from);
-      const count = workspaces.get(file) ?? {
-        services: 0,
-        active: 0,
-        inactive: 0,
-        failed: 0,
-        changing: 0,
-      };
+      // Counted as rbm counts: a service the manager starts again among the failed, and on its own.
+      const count = workspaces.get(file) ?? { ...NOTHING_COUNTED };
       count.services += 1;
       if (service.state === "active") count.active += 1;
       else if (service.state === "failed") count.failed += 1;
-      else if (service.state === "changing") count.changing += 1;
+      else if (service.state === "restarting") {
+        count.failed += 1;
+        count.restarting += 1;
+      } else if (service.state === "changing") count.changing += 1;
       else count.inactive += 1;
+      if (service.health?.status === "unhealthy") count.unhealthy += 1;
       workspaces.set(file, count);
       if (named.has(service.name)) duplicates.add(service.name);
       else named.set(service.name, service);

@@ -102,7 +102,7 @@ export class Lenses implements vscode.CodeLensProvider {
           "$(cloud-upload) Apply",
           "rbm.services.apply",
           [],
-          "rbm apply: write the unit files, start the services, enable them on boot, restart those whose file changed",
+          "rbm apply: write the unit files, start the services, enable them on boot, restart those whose file changed, and wait for them to stay up and become healthy",
         ),
         lens(
           0,
@@ -117,6 +117,13 @@ export class Lenses implements vscode.CodeLensProvider {
           "rbm.services.focus",
           [],
           "What the services are doing, in the RBM Services view",
+        ),
+        lens(
+          0,
+          "$(pulse) Doctor",
+          "rbm.doctor",
+          [],
+          "rbm doctor: the machine and the file, checked, each line with what to do about it",
         ),
         lens(
           0,
@@ -163,7 +170,7 @@ export class Lenses implements vscode.CodeLensProvider {
           "$(ellipsis) More",
           "rbm.service.edit",
           [`service@${line}`],
-          "The settings of the service from a list: its command, its variables, how it starts and stops, and the rest",
+          "The settings of the service from a list: its command, its variables, how it starts and stops, what makes it healthy, and the rest",
         ),
       );
     }

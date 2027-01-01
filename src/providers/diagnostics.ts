@@ -5,6 +5,7 @@
 
 import * as vscode from "vscode";
 import { check } from "../rbm/check.ts";
+import { managerOf } from "../rbm/schema.ts";
 import { directoryOf, isConfig, model, rangeOf } from "./model.ts";
 
 const DELAY = 200;
@@ -51,7 +52,11 @@ export class Diagnostics implements vscode.Disposable {
   private inspect(document: vscode.TextDocument): void {
     if (!isConfig(document)) return;
     const file = model(document);
-    const findings = check(document.getText(), directoryOf(document) || ".");
+    const findings = check(
+      document.getText(),
+      directoryOf(document) || ".",
+      managerOf(process.platform),
+    );
     this.collection.set(
       document.uri,
       findings.map((finding) => {

@@ -15,7 +15,7 @@ import {
   stringsOf,
 } from "./file.ts";
 import { check } from "./check.ts";
-import { unitFileName } from "./schema.ts";
+import { managerOf, unitFileName } from "./schema.ts";
 
 /** The name of the file of a workspace. */
 export const FILE = "rbm.toml";
@@ -204,7 +204,7 @@ export async function workspace(
   }
   const model = read(text);
   // A file rbm refuses is not a workspace: none of what it says counts, as with rbm.
-  const refusal = check(text, directory).find(
+  const refusal = check(text, directory, managerOf(process.platform)).find(
     (finding) => finding.severity === "error",
   );
   if (refusal)

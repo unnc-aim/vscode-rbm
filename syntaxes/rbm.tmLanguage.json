@@ -35,6 +35,12 @@
           "include": "#systemd"
         },
         {
+          "include": "#launchd"
+        },
+        {
+          "include": "#apply"
+        },
+        {
           "include": "#other-table"
         }
       ]
@@ -141,6 +147,68 @@
         }
       ]
     },
+    "launchd": {
+      "comment": "[launchd]",
+      "begin": "^[ \\t]*(\\[)[ \\t]*(launchd)[ \\t]*(\\])",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.table.begin.rbm"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#table-name"
+            }
+          ]
+        },
+        "3": {
+          "name": "punctuation.definition.table.end.rbm"
+        }
+      },
+      "end": "(?=^[ \\t]*\\[)",
+      "patterns": [
+        {
+          "include": "#launchd-setting"
+        },
+        {
+          "include": "#setting"
+        },
+        {
+          "include": "#comment"
+        }
+      ]
+    },
+    "apply": {
+      "comment": "[apply]",
+      "begin": "^[ \\t]*(\\[)[ \\t]*(apply)[ \\t]*(\\])",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.table.begin.rbm"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#table-name"
+            }
+          ]
+        },
+        "3": {
+          "name": "punctuation.definition.table.end.rbm"
+        }
+      },
+      "end": "(?=^[ \\t]*\\[)",
+      "patterns": [
+        {
+          "include": "#apply-setting"
+        },
+        {
+          "include": "#setting"
+        },
+        {
+          "include": "#comment"
+        }
+      ]
+    },
     "other-table": {
       "comment": "Any other header: a table rbm does not read, or a typo",
       "begin": "^[ \\t]*(\\[\\[?)[ \\t]*((?:[\\w-]+|\"[^\"\\n]*\"|'[^'\\n]*')(?:[ \\t]*\\.[ \\t]*(?:[\\w-]+|\"[^\"\\n]*\"|'[^'\\n]*'))*)[ \\t]*(\\]\\]?)",
@@ -187,7 +255,7 @@
       "end": "\\n",
       "patterns": [
         {
-          "match": "(submodules|systemd|default|services)(?=[ \\t]*(?:=|\\.))",
+          "match": "(submodules|systemd|launchd|apply|default|services)(?=[ \\t]*(?:=|\\.))",
           "name": "entity.name.tag.rbm"
         },
         {
@@ -197,11 +265,11 @@
     },
     "services-setting": {
       "comment": "A setting of a service whose key rbm reads",
-      "begin": "(?=[ \\t]*(?:name|command|description|requires|options|user|group|home|source_scripts|environment|restart|restart_sec|start|stop|enable)(?=[ \\t]*(?:=|\\.)))",
+      "begin": "(?=[ \\t]*(?:name|command|description|requires|options|unit|user|group|home|source_scripts|environment|restart|restart_sec|start|stop|enable|healthcheck)(?=[ \\t]*(?:=|\\.)))",
       "end": "\\n",
       "patterns": [
         {
-          "match": "(name|command|description|requires|options|user|group|home|source_scripts|environment|restart|restart_sec|start|stop|enable)(?=[ \\t]*(?:=|\\.))",
+          "match": "(name|command|description|requires|options|unit|user|group|home|source_scripts|environment|restart|restart_sec|start|stop|enable|healthcheck)(?=[ \\t]*(?:=|\\.))",
           "name": "entity.name.tag.rbm"
         },
         {
@@ -230,6 +298,34 @@
       "patterns": [
         {
           "match": "(unit_dir|wanted_by)(?=[ \\t]*=)",
+          "name": "entity.name.tag.rbm"
+        },
+        {
+          "include": "#setting-body"
+        }
+      ]
+    },
+    "launchd-setting": {
+      "comment": "A setting of [launchd]",
+      "begin": "(?=[ \\t]*(?:plist_dir|log_dir)[ \\t]*=)",
+      "end": "\\n",
+      "patterns": [
+        {
+          "match": "(plist_dir|log_dir)(?=[ \\t]*=)",
+          "name": "entity.name.tag.rbm"
+        },
+        {
+          "include": "#setting-body"
+        }
+      ]
+    },
+    "apply-setting": {
+      "comment": "A setting of [apply]",
+      "begin": "(?=[ \\t]*confirm_sec[ \\t]*=)",
+      "end": "\\n",
+      "patterns": [
+        {
+          "match": "(confirm_sec)(?=[ \\t]*=)",
           "name": "entity.name.tag.rbm"
         },
         {

@@ -8,11 +8,14 @@ import {
   fallbackOf,
   refusalOf,
   rowsOf,
+  testRefusal,
+  testSaid,
   written,
 } from "../../rbm/settings.ts";
-import { SERVICE, type Setting } from "../../rbm/schema.ts";
+import { HEALTH, type Setting, SERVICE } from "../../rbm/schema.ts";
+import { TAKES } from "../../rbm/check.ts";
 import { stringLiteral } from "../../toml/scan.ts";
-import { TABLES, edited } from "./fixtures.ts";
+import { CHECKED, MAC, TABLED, TABLES, edited } from "./fixtures.ts";
 
 /** A file as the list meets them: a service in a list, `[default]` with a table of variables, a service with settings of its own. */
 const FILE = `services = [{ name = "listener", command = "ros2 run demo_nodes_cpp listener", requires = ["talker"] }]
@@ -39,12 +42,12 @@ function field(name: string): Setting {
   return found;
 }
 
-test("every setting of a service but `options` is in the list, and once", () => {
+test("every setting of a service but `options` and `unit` is in the list, and once", () => {
   const listed = GROUPS.flatMap((group) => group.names);
   assert.deepEqual(
     [...listed].sort(),
     SERVICE.map((one) => one.name)
-      .filter((name) => name !== "options")
+      .filter((name) => name !== "options" && name !== "unit")
       .sort(),
   );
   assert.equal(new Set(listed).size, listed.length);
@@ -70,7 +73,12 @@ test("a row says what the service has, its own or what `[default]` gives it", ()
   // Under the heading of its group, at the first row of it.
   assert.deepEqual(
     rows.filter((row) => row.heading !== null).map((row) => row.heading),
-    ["The service", "How it starts and stops", "Where it runs"],
+    [
+      "The service",
+      "How it starts and stops",
+      "Where it runs",
+      "What makes it healthy",
+    ],
   );
   // A service in the list: the same.
   const listener = Object.fromEntries(
@@ -79,6 +87,17 @@ test("a row says what the service has, its own or what `[default]` gives it", ()
   assert.equal(listener.requires.own, "talker");
   assert.equal(listener.restart.inherited, "always");
   assert.equal(listener.environment.inherited, "ROS_DOMAIN_ID = 0");
+  // The health check of a service is said by its command, as it is written; `[default]` gives none.
+  const checkedFile = read(CHECKED);
+  const checked = Object.fromEntries(
+    rowsOf(checkedFile, checkedFile.services[0]).map((row) => [
+      row.setting.name,
+      row,
+    ]),
+  );
+  assert.equal(checked.healthcheck.own, '["PORT", 8765]');
+  assert.equal(checked.healthcheck.inherited, null);
+  assert.equal(byName.healthcheck.own, null);
 });
 
 test("what is typed is written as TOML writes it, and nothing typed takes the setting out", () => {
@@ -237,5 +256,218 @@ test("what the last service has in a table under it is its own too", () => {
   assert.equal(
     rows.find((row) => row.setting.name === "restart")?.inherited,
     "always",
+  );
+});
+
+/** A key of a `healthcheck` by its name. */
+function key(name: string): Setting {
+  const found = HEALTH.find((one) => one.name === name);
+  if (!found) throw new Error(`${name} is not a key of a health check`);
+  return found;
+}
+
+test("what is typed for a health check is written as TOML writes it", () => {
+  // A duration in quotes, a whole number bare.
+  assert.equal(written(key("interval"), " 30s "), '"30s"');
+  assert.equal(written(key("retries"), " 3 "), "3");
+  // The command and what it takes: a port bare, a line in quotes, a program and its arguments word by word.
+  assert.equal(written(key("test"), "PORT 8765"), '["PORT", 8765]');
+  assert.equal(
+    written(key("test"), "PORT localhost:8765"),
+    '["PORT", "localhost:8765"]',
+  );
+  assert.equal(
+    written(key("test"), 'CMD-SHELL curl -f "http://localhost"'),
+    '["CMD-SHELL", "curl -f \\"http://localhost\\""]',
+  );
+  assert.equal(
+    written(key("test"), 'CMD curl -f "http://localhost"'),
+    '["CMD", "curl", "-f", "http://localhost"]',
+  );
+  assert.equal(
+    written(key("test"), "ROS2-TOPIC /joint_states"),
+    '["ROS2-TOPIC", "/joint_states"]',
+  );
+  assert.equal(written(key("test"), "  "), null);
+  // What a check says, as it goes into a box: the command, and what it takes joined by blanks.
+  assert.deepEqual(testSaid(["PORT", "8765"]), ["PORT", "8765"]);
+  assert.deepEqual(testSaid(["CMD", "curl", "-f"]), ["CMD", "curl -f"]);
+  assert.deepEqual(testSaid([]), ["", ""]);
+});
+
+test("a duration and a whole number are refused as rbm refuses them, and a check's command in its words", () => {
+  const duration = "A duration, as `30s`, `5m`, `1m30s` or `2h`";
+  assert.equal(refusalOf(key("interval"), "x"), duration);
+  assert.equal(refusalOf(key("interval"), "0s"), "At least `1s`");
+  assert.equal(refusalOf(key("interval"), "25h"), "At most `24h`");
+  assert.equal(refusalOf(key("interval"), "30s"), undefined);
+  // The start period may be nothing, and is so by default.
+  assert.equal(refusalOf(key("start_period"), ""), undefined);
+  assert.equal(refusalOf(key("start_period"), "0s"), undefined);
+  assert.equal(refusalOf(key("retries"), "0"), "At least 1");
+  assert.equal(refusalOf(key("retries"), "x"), "A whole number");
+  assert.equal(refusalOf(key("retries"), "-1"), "A whole number");
+  assert.equal(refusalOf(key("retries"), "5"), undefined);
+  // The command of the check: what each takes, in the words of the file's diagnostics.
+  assert.equal(testRefusal("PORT", "x"), "`x` is no port");
+  // What is typed goes in as it is written: a number as a number, so refused as one.
+  assert.equal(testRefusal("PORT", "0"), "a port is from 1 to 65535");
+  assert.equal(testRefusal("PORT", "8765"), undefined);
+  assert.equal(testRefusal("PORT", ""), TAKES);
+  assert.equal(testRefusal("CMD-SHELL", "a b"), undefined);
+  assert.equal(
+    testRefusal("URL", "https://localhost/"),
+    "an https address is checked with a `CMD` check and curl",
+  );
+  assert.equal(
+    testRefusal("ROS1-ACTION", "/navigate"),
+    "`ROS1-ACTION` is no command: ROS 1 lists no actions",
+  );
+  assert.equal(
+    testRefusal("CMD", "true && x"),
+    "`&&` joins commands in a `CMD-SHELL` line; `test` takes one command",
+  );
+});
+
+test("a key of a health check goes where the service writes the check: on a dotted line", () => {
+  const file = read(FILE);
+  const talker = file.services[1];
+  // Nothing said of a check yet: the first line goes at the end of the service.
+  const [first] = change(file, talker, "healthcheck.test", '["PORT", 8765]');
+  assert.equal(
+    edited(FILE, [first]),
+    FILE.replace(
+      "enable = false\n",
+      'enable = false\nhealthcheck.test = ["PORT", 8765]\n',
+    ),
+  );
+  // The lines after it go under the last line the service writes the check on.
+  const dotted = read(
+    FILE.replace(
+      "enable = false\n",
+      'enable = false\nhealthcheck.test = ["PORT", 8765]\nhealthcheck.start_period = "10s"\n',
+    ),
+  );
+  const [line] = change(
+    dotted,
+    dotted.services[1],
+    "healthcheck.interval",
+    '"30s"',
+  );
+  assert.equal(
+    edited(dotted.text, [line]),
+    dotted.text.replace(
+      'healthcheck.start_period = "10s"\n',
+      'healthcheck.start_period = "10s"\nhealthcheck.interval = "30s"\n',
+    ),
+  );
+  // A line that is there is changed where it is, and taken out with its line; nothing to take out, nothing done.
+  const [replaced] = change(
+    dotted,
+    dotted.services[1],
+    "healthcheck.test",
+    '["LOG", "up"]',
+  );
+  assert.equal(
+    edited(dotted.text, [replaced]),
+    dotted.text.replace(
+      'healthcheck.test = ["PORT", 8765]',
+      'healthcheck.test = ["LOG", "up"]',
+    ),
+  );
+  const [out] = change(
+    dotted,
+    dotted.services[1],
+    "healthcheck.start_period",
+    null,
+  );
+  assert.equal(
+    edited(dotted.text, [out]),
+    FILE.replace(
+      "enable = false\n",
+      'enable = false\nhealthcheck.test = ["PORT", 8765]\n',
+    ),
+  );
+  assert.deepEqual(
+    change(dotted, dotted.services[1], "healthcheck.timeout", null),
+    [],
+  );
+  // The whole check goes with its lines, one edit for each.
+  const gone = change(dotted, dotted.services[1], "healthcheck", null);
+  assert.equal(gone.length, 2);
+  assert.equal(edited(dotted.text, gone), FILE);
+  // A service in a list gets its check as an inline table of its own.
+  const listener = file.services[0];
+  const [inline] = change(file, listener, "healthcheck.test", '["PORT", 8765]');
+  assert.equal(
+    edited(FILE, [inline]),
+    FILE.replace(
+      'requires = ["talker"] }',
+      'requires = ["talker"], healthcheck = { test = ["PORT", 8765] } }',
+    ),
+  );
+});
+
+test("a key of a health check goes where the service writes the check: in a table of its own", () => {
+  const file = read(TABLED);
+  const talker = file.services[0];
+  const [replaced] = change(file, talker, "healthcheck.interval", '"1m"');
+  assert.equal(
+    edited(TABLED, [replaced]),
+    TABLED.replace('interval = "30s"', 'interval = "1m"'),
+  );
+  // A key that is not there goes on a line of the table.
+  const [added] = change(file, talker, "healthcheck.timeout", '"9s"');
+  assert.equal(
+    edited(TABLED, [added]),
+    TABLED.replace('interval = "30s"\n', 'interval = "30s"\ntimeout = "9s"\n'),
+  );
+  // The whole check goes with its table, and the blank line over its header.
+  const edits = change(file, talker, "healthcheck", null);
+  assert.equal(
+    edited(TABLED, edits),
+    '[[services]]\nname = "talker"\ncommand = "ros2 run demo_nodes_cpp talker"\n',
+  );
+});
+
+test("a key of a health check goes where the service writes the check: in an inline table", () => {
+  const file = read(MAC);
+  const talker = file.services[0];
+  const [replaced] = change(
+    file,
+    talker,
+    "healthcheck.test",
+    '["LOG", "started"]',
+  );
+  assert.equal(
+    edited(MAC, [replaced]),
+    MAC.replace('["LOG", "EtherCAT connected"]', '["LOG", "started"]'),
+  );
+  // A key that is not there goes in as a pair; one that is there goes with its comma.
+  const [added] = change(file, talker, "healthcheck.timeout", '"9s"');
+  assert.equal(
+    edited(MAC, [added]),
+    MAC.replace('interval = "5s" }', 'interval = "5s", timeout = "9s" }'),
+  );
+  const [out] = change(file, talker, "healthcheck.interval", null);
+  assert.equal(edited(MAC, [out]), MAC.replace(', interval = "5s"', ""));
+  // The whole check is the line of the service.
+  const [gone] = change(file, talker, "healthcheck", null);
+  assert.equal(
+    edited(MAC, [gone]),
+    MAC.replace(
+      'healthcheck = { test = ["LOG", "EtherCAT connected"], interval = "5s" }\n',
+      "",
+    ),
+  );
+  // A service under a table of variables still gets its line at the end of its own table.
+  const listener = file.services[1];
+  const [line] = change(file, listener, "healthcheck.test", '["PORT", 8765]');
+  assert.equal(
+    edited(MAC, [line]),
+    MAC.replace(
+      'requires = ["talker"]\n',
+      'requires = ["talker"]\nhealthcheck.test = ["PORT", 8765]\n',
+    ),
   );
 });

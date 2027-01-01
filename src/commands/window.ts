@@ -3,10 +3,12 @@
  */
 
 import * as vscode from "vscode";
+import { homedir } from "node:os";
 import type { Binary } from "../cli/binary.ts";
 import { installRbm } from "../cli/install.ts";
+import { type Outcome, ok } from "../cli/run.ts";
 import { FILE } from "../rbm/family.ts";
-import { pickWorkspace, where } from "./common.ts";
+import { pickWorkspace, ready, report, where } from "./common.ts";
 import type { Tools } from "./tools.ts";
 import type { Status } from "../view/status.ts";
 
@@ -62,4 +64,24 @@ export class Window {
   /** The installer of the repository, for the whole system. */
   install = (): Promise<boolean> =>
     installRbm(this.tools.runner, this.binary, this.tools.log);
+
+  /** `rbm upgrade`: the CLI on this machine, from its releases; the version is looked for again after it. */
+  upgrade = async (): Promise<void> => {
+    if (!ready(this.tools.binary)) return;
+    const choice = await vscode.window.showWarningMessage(
+      "Upgrade the rbm on this machine to its latest release?",
+      { modal: true },
+      "Upgrade",
+    );
+    if (choice !== "Upgrade") return;
+    // The download and the write into the system take their time, and root.
+    const outcome: Outcome = await this.tools.runner.run(["upgrade"], {
+      cwd: homedir(),
+      root: true,
+      title: "rbm upgrade",
+      timeout: 600_000,
+    });
+    if (ok(outcome)) await this.binary.refresh();
+    await report(outcome, "upgrade", this.tools.log, "Upgraded rbm");
+  };
 }

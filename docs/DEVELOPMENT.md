@@ -32,11 +32,11 @@ esbuild bundles `src/extension.ts` into one file, CommonJS with `vscode` externa
 
 ## Tests
 
-| Suite        | Command                      | What it covers                                                                                                                                                                                                |
-| ------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unit         | `pnpm test`                  | what reads a file, checks it and formats it; the JSON of rbm                                                                                                                                                  |
-| Harness      | `pnpm build && pnpm harness` | the bundle against a stand-in for `vscode` and for `rbm`: the commands, the view, the providers, the buttons by what a service is doing, the settings of a service, the password, the wizard, a debug session |
-| The dev loop | `pnpm test:scripts`          | `scripts/dev.sh` against stand-ins for VS Code and ssh                                                                                                                                                        |
+| Suite        | Command                      | What it covers                                                                                                                                                                                                                                                   |
+| ------------ | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unit         | `pnpm test`                  | what reads a file, checks it and formats it; the JSON of rbm                                                                                                                                                                                                     |
+| Harness      | `pnpm build && pnpm harness` | the bundle against a stand-in for `vscode` and for `rbm`: the commands, the view, the providers, the buttons by what a service is doing and how healthy it is, the settings and the health check of a service, the password, the wizard, doctor, a debug session |
+| The dev loop | `pnpm test:scripts`          | `scripts/dev.sh` against stand-ins for VS Code and ssh                                                                                                                                                                                                           |
 
 No test runs the real `rbm` or a real VS Code, so no service is ever touched. The gate before a commit:
 

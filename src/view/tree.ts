@@ -18,7 +18,7 @@ import {
   workspace,
 } from "../rbm/family.ts";
 import type { ServiceStatus } from "../rbm/json.ts";
-import { stateWord } from "../rbm/state.ts";
+import { exitWord, healthWord, stateWord, upFor } from "../rbm/state.ts";
 import type { Machine } from "../providers/machine.ts";
 import { directoryOf, isConfig } from "../providers/model.ts";
 import { files } from "./files.ts";
@@ -76,13 +76,17 @@ function said(state: ServiceStatus | null): string {
   if (!state) return "";
   const words: string[] = [];
   switch (state.state) {
-    case "active":
+    case "active": {
       words.push(
         state.subState === "running" || state.subState === null
           ? "running"
           : `active, ${state.subState}`,
       );
+      // What its check says, where the service has one.
+      const health = healthWord(state);
+      if (health) words.push(health);
       break;
+    }
     case "inactive":
       words.push("stopped");
       break;
@@ -91,6 +95,9 @@ function said(state: ServiceStatus | null): string {
       break;
     case "changing":
       words.push("changing");
+      break;
+    case "restarting":
+      words.push("restarting");
       break;
     case "missing":
       words.push(state.hint ?? "not installed");
@@ -417,9 +424,12 @@ export class Tree implements vscode.TreeDataProvider<Item>, vscode.Disposable {
       const count = node.file
         ? this.status().workspaces.get(directory(node.file))
         : undefined;
+      const running = count ? `${count.active}/${count.services} running` : "";
       words.push(
         count
-          ? `${count.active}/${count.services} running`
+          ? [running, count.unhealthy > 0 ? `${count.unhealthy} unhealthy` : ""]
+              .filter((word) => word !== "")
+              .join(", ")
           : node.services.length === 0
             ? "no services"
             : `${node.services.length} service${node.services.length === 1 ? "" : "s"}`,
@@ -501,16 +511,22 @@ export class Tree implements vscode.TreeDataProvider<Item>, vscode.Disposable {
     tree.contextValue = `service ${stateWord(state)}${kept}`;
     const icon = (id: string, color: string): vscode.ThemeIcon =>
       new vscode.ThemeIcon(id, new vscode.ThemeColor(color));
+    // Running and failing its check is not passed: orange, as a test that errs.
+    const unhealthy = state?.health?.status === "unhealthy";
     tree.iconPath =
       !state || state.state === "inactive"
         ? icon("circle-outline", "testing.iconUnset")
-        : state.state === "active"
-          ? icon("circle-filled", "testing.iconPassed")
-          : state.state === "failed"
-            ? icon("circle-filled", "testing.iconFailed")
-            : state.state === "changing"
-              ? icon("sync", "testing.iconQueued")
-              : icon("circle-outline", "testing.iconSkipped");
+        : state.state === "restarting"
+          ? icon("sync", "testing.iconQueued")
+          : state.state === "active"
+            ? unhealthy
+              ? icon("circle-filled", "testing.iconErrored")
+              : icon("circle-filled", "testing.iconPassed")
+            : state.state === "failed"
+              ? icon("circle-filled", "testing.iconFailed")
+              : state.state === "changing"
+                ? icon("sync", "testing.iconQueued")
+                : icon("circle-outline", "testing.iconSkipped");
     const tooltip = new vscode.MarkdownString();
     tooltip.appendMarkdown(`**${service.name}**`);
     if (state?.description ?? service.description)
@@ -522,9 +538,29 @@ export class Tree implements vscode.TreeDataProvider<Item>, vscode.Disposable {
         `\n\n\`${(state?.command ?? service.command)?.replace(/`/g, "\\`")}\``,
       );
     if (state) {
+      // What the manager says: the state, how long, how the last run ended, how often it was started again.
+      const up = upFor(state.activeForSeconds);
+      const ended = [
+        exitWord(state),
+        state.restarts === 1
+          ? "restarted once"
+          : state.restarts !== null && state.restarts > 1
+            ? `restarted ${state.restarts} times`
+            : null,
+      ].filter((word) => word !== null);
       tooltip.appendMarkdown(
-        `\n\n${state.unit}: ${stateWord(state)}${state.subState ? ` (${state.subState})` : ""}${state.unitFileState ? `, ${state.unitFileState}` : ""}`,
+        `\n\n${state.unit}: ${stateWord(state)}${state.subState ? ` (${state.subState})` : ""}${state.unitFileState ? `, ${state.unitFileState}` : ""}${up ? `, up ${up}` : ""}${ended.length > 0 ? `, ${ended.join(", ")}` : ""}`,
       );
+      // What its check says, where the service has one.
+      if (state.health) {
+        const said =
+          state.health.status === "healthy"
+            ? "Healthy"
+            : state.health.status === "starting"
+              ? "Becoming healthy"
+              : `Unhealthy${state.health.failing.length > 0 ? `: ${state.health.failing.join("; ")}` : ""}`;
+        tooltip.appendMarkdown(`\n\n${said}`);
+      }
       if (state.hint) tooltip.appendMarkdown(`\n\n${state.hint}`);
     }
     const requires = state?.requires ?? service.requires;

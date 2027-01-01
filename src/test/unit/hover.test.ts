@@ -2,7 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { read } from "../../rbm/file.ts";
 import { hoverAt } from "../../rbm/hover.ts";
-import { DOTTED, EXAMPLE, INLINE, TABLES, after } from "./fixtures.ts";
+import {
+  CHECKED,
+  DOTTED,
+  EXAMPLE,
+  INLINE,
+  MAC,
+  TABLED,
+  TABLES,
+  after,
+} from "./fixtures.ts";
 
 test("a setting says what it means, as it is written in the file", () => {
   const file = read(EXAMPLE);
@@ -114,6 +123,102 @@ test("a setting of a unit says where systemd takes it", () => {
     info.markdown,
     "`Nice = -10`\n\n---\nA setting of the `[Service]` section of the unit, as systemd takes it.",
   );
+});
+
+test("a key of the `[Unit]` section says where systemd takes it, and what rbm writes itself says so", () => {
+  const file = read(CHECKED);
+  const afterKey = hoverAt(file, after(CHECKED, "unit.Af"));
+  assert.ok(afterKey);
+  assert.equal(CHECKED.slice(afterKey.span.start, afterKey.span.end), "After");
+  assert.equal(
+    afterKey.markdown,
+    '`After = "network-online.target"`\n\n---\nA key of the `[Unit]` section of the unit, as systemd takes it, after the lines rbm writes.',
+  );
+  const text =
+    '[[services]]\nname = "a"\ncommand = "x"\nunit.Description = "x"\n';
+  const own = hoverAt(read(text), after(text, "unit."));
+  assert.ok(own);
+  assert.equal(
+    own.markdown,
+    '`Description = "x"`\n\n---\nA key of the `[Unit]` section of the unit, as systemd takes it, after the lines rbm writes. `description` of the service is written as `Description=`.',
+  );
+});
+
+test("a health check says what each of its keys is for, and its command what it takes", () => {
+  const file = read(CHECKED);
+  const period = hoverAt(file, after(CHECKED, "healthcheck.start_pe"));
+  assert.ok(period);
+  assert.equal(
+    CHECKED.slice(period.span.start, period.span.end),
+    "start_period",
+  );
+  assert.ok(
+    period.markdown.startsWith(
+      '```toml\nhealthcheck.start_period = "10s"\n```\n---\nA failed run this long after a start does not count.',
+    ),
+  );
+  assert.ok(period.markdown.includes("Defaults to `0s`."));
+  // The word of the command; nothing on what the command takes.
+  const port = hoverAt(file, after(CHECKED, 'healthcheck.test = ["PO'));
+  assert.ok(port);
+  assert.equal(CHECKED.slice(port.span.start, port.span.end), '"PORT"');
+  assert.equal(
+    port.markdown,
+    "**PORT**\n\nA port that answers: a number for this machine, or `HOST:PORT`.",
+  );
+  assert.equal(hoverAt(file, after(CHECKED, '"PORT", 87')), null);
+  // The same under a table of the check, whose header says what the table is for.
+  const table = read(TABLED);
+  const shell = hoverAt(table, after(TABLED, 'test = ["CM'));
+  assert.ok(shell);
+  assert.equal(TABLED.slice(shell.span.start, shell.span.end), '"CMD-SHELL"');
+  assert.ok(
+    shell.markdown.startsWith(
+      "**CMD-SHELL**\n\nOne line, read by the shell of the service",
+    ),
+  );
+  const header = hoverAt(table, TABLED.indexOf("healthcheck]"));
+  assert.ok(header);
+  assert.ok(
+    header.markdown.startsWith(
+      "```toml\n[services.healthcheck]\n```\n---\nWhat makes the service healthy:",
+    ),
+  );
+  // And in a file for launchd, where the check is an inline table.
+  const mac = read(MAC);
+  const log = hoverAt(mac, after(MAC, 'test = ["LO'));
+  assert.ok(log);
+  assert.equal(MAC.slice(log.span.start, log.span.end), '"LOG"');
+  assert.equal(
+    log.markdown,
+    "**LOG**\n\nA line of the service's log: it passes once the service wrote a line holding it since it was started.",
+  );
+});
+
+test("the sections of launchd and of apply say what they are for", () => {
+  const file = read(MAC);
+  const header = hoverAt(file, MAC.indexOf("[launchd]") + 2);
+  assert.ok(header);
+  assert.ok(
+    header.markdown.startsWith(
+      "```toml\n[launchd]\n```\n---\nFor macOS, where launchd runs the services:",
+    ),
+  );
+  const logs = hoverAt(file, after(MAC, "log_di"));
+  assert.ok(logs);
+  assert.equal(MAC.slice(logs.span.start, logs.span.end), "log_dir");
+  assert.ok(logs.markdown.includes("Defaults to `/Library/Logs/rbm`."));
+  const apply = hoverAt(file, MAC.indexOf("[apply]") + 2);
+  assert.ok(apply);
+  assert.ok(
+    apply.markdown.startsWith(
+      "```toml\n[apply]\n```\n---\nWhat `rbm apply` waits for",
+    ),
+  );
+  const confirm = hoverAt(file, after(MAC, "confirm_se"));
+  assert.ok(confirm);
+  assert.equal(MAC.slice(confirm.span.start, confirm.span.end), "confirm_sec");
+  assert.ok(confirm.markdown.includes("Defaults to `2`."));
 });
 
 test("where there is nothing to say, nothing is", () => {

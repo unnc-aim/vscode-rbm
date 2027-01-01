@@ -33,8 +33,13 @@ export class Bar implements vscode.Disposable {
     const count = (state: string): number =>
       services.filter((service) => service.state === state).length;
     const active = count("active");
-    const failed = count("failed");
+    // Counted as rbm counts: a service the manager starts again among the failed.
+    const restarting = count("restarting");
+    const failed = count("failed") + restarting;
     const changing = count("changing");
+    const unhealthy = services.filter(
+      (service) => service.health?.status === "unhealthy",
+    ).length;
     const total = services.length;
     this.item.command = "rbm.services.focus";
     if (old !== null) {
@@ -48,14 +53,20 @@ export class Bar implements vscode.Disposable {
       this.item.backgroundColor = undefined;
     } else if (failed > 0) {
       this.item.text = `$(error) RBM ${active}/${total} (${failed} failed)`;
-      this.item.tooltip = `${active} of ${total} services running, ${failed} failed. Show the services.`;
+      this.item.tooltip = `${active} of ${total} services running, ${failed} failed${restarting > 0 ? `, ${restarting} of them restarting` : ""}${unhealthy > 0 ? `, ${unhealthy} unhealthy` : ""}. Show the services.`;
       this.item.backgroundColor = new vscode.ThemeColor(
         "statusBarItem.errorBackground",
       );
     } else if (changing > 0) {
       this.item.text = `$(sync~spin) RBM ${active}/${total}`;
-      this.item.tooltip = `${active} of ${total} services running, ${changing} changing. Show the services.`;
+      this.item.tooltip = `${active} of ${total} services running, ${changing} changing${unhealthy > 0 ? `, ${unhealthy} unhealthy` : ""}. Show the services.`;
       this.item.backgroundColor = undefined;
+    } else if (unhealthy > 0) {
+      this.item.text = `$(warning) RBM ${active}/${total} (${unhealthy} unhealthy)`;
+      this.item.tooltip = `${active} of ${total} services running, ${unhealthy} failing their health check. Show the services.`;
+      this.item.backgroundColor = new vscode.ThemeColor(
+        "statusBarItem.warningBackground",
+      );
     } else {
       this.item.text = `$(rocket) RBM ${active}/${total}`;
       this.item.tooltip = `${active} of ${total} services running. Show the services.`;

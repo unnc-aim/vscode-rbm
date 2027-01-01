@@ -4,8 +4,17 @@
 # helper and a password were in the environment (never what the password is),
 # and answers as the CLI would. Nothing on the machine is touched.
 #
-#   rbm      takes --json, --list and --yes
-#   rbm-old  the same without --json, as the release 0.1.0
+#   rbm      the CLI as 0.1.2 says
+#   rbm-old  one of 0.1.0, without --json
+#
+# What the one service is doing may be said otherwise for a check:
+#   RBM_FAKE_STATE   active, inactive, failed, changing, missing or restarting
+#   RBM_FAKE_NAME    its name
+#   RBM_FAKE_HEALTH  what its health check came to: healthy, starting or
+#                    unhealthy; none where the variable is not set
+#   RBM_FAKE_BUILT   set to 0 for a workspace that is not built
+#   RBM_FAKE_UNSETTLED  set to 1 for an apply after which a service did not stay up
+#   RBM_FAKE_FAIL    the verbs that are refused
 #
 # The harness writes a copy of this file for each of the two, with __CALLS__
 # replaced by the path of the log.
@@ -18,6 +27,8 @@ note() {
     "${SUDO_ASKPASS:+askpass}${RBM_SUDO_PASSWORD:+ password}" "$(id -un)" >> "$log"
 }
 note "$@"
+# A backtick, for the words of rbm in what it says: one written out would run a command in the heredoc.
+tick=$(printf '\140')
 # What needs root is run again through sudo, as rbm does: sudo asks through the helper.
 root() {
   [ "$(id -u)" = 0 ] && return 0
@@ -35,7 +46,7 @@ for refused in ${RBM_FAKE_FAIL:-}; do
 done
 case "$*" in
   "--version")
-    echo "rbm 0.1.0"
+    if [ "$old" = 1 ]; then echo "rbm 0.1.0"; else echo "rbm 0.1.2"; fi
     ;;
   "status --help")
     echo "Usage: rbm status [OPTIONS] [SERVICE]..."
@@ -48,33 +59,64 @@ case "$*" in
       echo "error: unexpected argument '--json' found" >&2
       exit 101
     fi
-    # What the one service is doing may be said otherwise for a check: RBM_FAKE_STATE, RBM_FAKE_NAME.
+    # What the one service is doing may be said otherwise for a check: RBM_FAKE_STATE, RBM_FAKE_NAME, RBM_FAKE_HEALTH.
     name=${RBM_FAKE_NAME:-talker}
     state=${RBM_FAKE_STATE:-active}
-    sub=running
-    file_state=enabled
+    sub='"running"'
+    active_state='"active"'
+    file_state='"enabled"'
+    up=312
+    restarts=0
+    result='"success"'
+    ended=null
     hint=null
     active=1
     inactive=0
     failed=0
+    restarting=0
     changing=0
     case "$state" in
-      inactive) sub=dead; active=0; inactive=1 ;;
-      failed) sub=failed; active=0; failed=1 ;;
-      changing) sub=activating; active=0; changing=1 ;;
+      inactive) sub='"dead"'; active_state='"inactive"'; active=0; inactive=1; up=null ;;
+      failed)
+        sub='"failed"'; active_state='"failed"'; active=0; failed=1; up=null
+        restarts=3; result='"exit-code"'; ended='{"status": 3}'
+        hint="\"exit status 3, restarted 3 times · rbm logs $name\""
+        ;;
+      changing) sub='"activating"'; active_state='"activating"'; active=0; changing=1; up=null ;;
+      # Started again by the manager, among the failed as rbm counts it; its last run was cut short.
+      restarting)
+        sub='"auto-restart"'; active_state='"activating"'; active=0; failed=1; restarting=1; up=4
+        restarts=15; result='"signal"'; ended='{"signal": "9"}'
+        ;;
       # A unit that is not installed: nothing to start, and rbm apply is what it takes.
-      missing) sub=null; file_state=null; hint='"run `rbm apply`"'; active=0; inactive=1 ;;
+      missing)
+        sub=null; active_state=null; file_state=null; up=null; restarts=null; result=null
+        hint="\"run ${tick}rbm apply${tick}\""; active=0; inactive=1
+        ;;
     esac
+    health=null
+    case "${RBM_FAKE_HEALTH:-}" in
+      healthy) health='{"status": "healthy", "failing": [], "failures": 0}' ;;
+      starting) health='{"status": "starting", "failing": [], "failures": 0}' ;;
+      unhealthy)
+        health='{"status": "unhealthy", "failing": ["the line '"${tick}"'EtherCAT connected'"${tick}"' is not in the log"], "failures": 2}'
+        hint='"the line '"${tick}"'EtherCAT connected'"${tick}"' is not in the log · rbm logs '"$name"'"'
+        ;;
+    esac
+    load='"loaded"'
     if [ "${PWD##*/}" = "a" ]; then
       name=driver
       state=inactive
-      sub=null
+      sub='"dead"'
+      active_state='"inactive"'
       active=0
       inactive=1
+      up=null
     fi
+    if [ "$state" = missing ]; then load=null; fi
     cat <<JSON
 {
-  "summary": { "services": 1, "active": $active, "inactive": $inactive, "failed": $failed, "changing": $changing },
+  "summary": { "services": 1, "active": $active, "inactive": $inactive, "failed": $failed, "restarting": $restarting, "changing": $changing },
   "workspace": "$PWD",
   "services": [
     {
@@ -84,12 +126,19 @@ case "$*" in
       "description": null,
       "command": "ros2 run demo_nodes_cpp $name",
       "state": "$state",
-      "sub_state": $([ "$sub" = null ] && echo null || echo "\"$sub\""),
-      "unit_file_state": $([ "$file_state" = null ] && echo null || echo "\"$file_state\""),
+      "sub_state": $sub,
+      "active_state": $active_state,
+      "load_state": $load,
+      "unit_file_state": $file_state,
+      "active_for_seconds": $up,
+      "restarts": $restarts,
+      "result": $result,
+      "exit": $ended,
       "start": "auto",
       "stop": "auto",
       "enable": true,
       "requires": [],
+      "health": $health,
       "hint": $hint
     }
   ],
@@ -102,10 +151,14 @@ JSON
       echo "error: unexpected argument '--list' found" >&2
       exit 101
     fi
+    # Whether the workspace is built: RBM_FAKE_BUILT.
+    built=true
+    [ "${RBM_FAKE_BUILT:-}" = 0 ] && built=false
     cat <<JSON
 {
   "workspace": "$PWD",
   "file": "$PWD/rbm.toml",
+  "built": $built,
   "missing": [],
   "packages": [
     {
@@ -125,12 +178,50 @@ JSON
           ],
           "error": null,
           "config_files": []
+        },
+        {
+          "how": "run",
+          "target": "referee_node",
+          "command": "ros2 run referee referee_node",
+          "name": "referee_node",
+          "description": "Referee node",
+          "in_file": false,
+          "source_scripts": null,
+          "arguments": [],
+          "error": null,
+          "config_files": ["config/referee.yaml", "config/referee_slow.yaml"]
         }
       ]
     }
   ]
 }
 JSON
+    ;;
+  "doctor --json")
+    if [ "$old" = 1 ]; then
+      echo "error: unrecognized subcommand 'doctor'" >&2
+      exit 101
+    fi
+    # As the checks come out with an error: the document, then 101.
+    cat <<'JSON'
+{
+  "summary": { "checks": 5, "ok": 3, "warnings": 1, "errors": 1 },
+  "checks": [
+    { "name": "manager", "status": "ok", "message": "systemd 255 is running", "help": null },
+    { "name": "ros", "status": "ok", "message": "ROS 2 Jazzy at /opt/ros/jazzy", "help": null },
+    { "name": "commands", "status": "warning", "message": "1 command of the services is not on this machine", "help": "build the workspace for a package of its own, or source the ROS that has the rest" },
+    { "name": "talker.service", "status": "error", "message": "talker.service is not installed: its unit file is missing", "help": "run `rbm apply`" },
+    { "name": "variables", "status": "ok", "message": "no variable of the services is unset", "help": null }
+  ]
+}
+JSON
+    exit 101
+    ;;
+  "set build")
+    # What the defaults of colcon build say now, as rbm prints them.
+    echo "$HOME/.colcon/defaults.yaml"
+    echo "  --symlink-install: true"
+    echo "  --parallel-workers: 4"
     ;;
   "logs "* | "--help" | "status")
     if [ "$1" = "logs" ]; then
@@ -145,8 +236,19 @@ JSON
       echo "the fake rbm says: $*"
     fi
     ;;
-  "apply" | "install" | "uninstall" | "prune" | "enable "* | "disable "* | "init" | "submodule "* | "add "* | "set "* | "build")
-    case "$*" in apply) root || exit $? ;; esac
+  "apply" | "upgrade" | "set wsl")
+    root || exit $?
+    # RBM_FAKE_UNSETTLED: everything written and started, and a service did not stay up. Each is said with a warning, then counted in the error, and rbm ends with 101.
+    if [ "$1" = apply ] && [ "${RBM_FAKE_UNSETTLED:-}" = 1 ]; then
+      echo "warning: talker.service did not stay up: exited with status 3, restarting" >&2
+      echo "Finished 1 started, 1 did not stay up, 0 installed on demand, 0 kept running" >&2
+      echo "error: 1 service did not stay up" >&2
+      echo "help: see what it wrote with ${tick}rbm logs talker${tick}" >&2
+      exit 101
+    fi
+    echo "the fake rbm did: $*"
+    ;;
+  "install" | "uninstall" | "prune" | "enable "* | "disable "* | "init" | "init "* | "submodule "* | "add "* | "set "* | "build")
     echo "the fake rbm did: $*"
     ;;
   *)

@@ -70,6 +70,11 @@ export class AddWizard {
     for (;;) {
       const listing = await this.list(directory, outside);
       if (!listing) return;
+      // A workspace that is not built has no install directory to find its packages in.
+      if (!listing.built) {
+        if (await this.build(directory, listing.workspace)) continue;
+        return;
+      }
       const picked = await this.pickPackage(listing, !outside);
       if (!picked) return;
       if (picked === OUTSIDE) {
@@ -85,6 +90,22 @@ export class AddWizard {
       const addition = await this.describe(pack, way);
       if (addition) await this.write(directory, addition);
     }
+  }
+
+  /** Builds the workspace with colcon when that is chosen; true when it was built, to look for its packages again. */
+  private async build(directory: string, workspace: string): Promise<boolean> {
+    const choice = await vscode.window.showWarningMessage(
+      `${workspace} is not built: its packages are found in what colcon installs. Build it now?`,
+      "Build with colcon",
+    );
+    if (!choice) return false;
+    // A build is the user's own: it needs no root, and gets no password.
+    const outcome: Outcome = await this.tools.runner.run(["build"], {
+      cwd: directory,
+      title: `rbm build in ${workspace}`,
+    });
+    await report(outcome, "build", this.tools.log, "Built the workspace");
+    return outcome.code === 0;
   }
 
   /** What the workspace has to run, or null where rbm could not say. */
@@ -205,6 +226,12 @@ export class AddWizard {
     const args = ["add", pack.name];
     if (pack.external) args.push("--external");
     args.push(way.how === "run" ? "--run" : "--launch", way.target);
+    // A node reads its parameters from a file of its package when one is chosen.
+    if (way.how === "run" && way.configFiles.length > 0) {
+      const file = await this.paramsFile(way);
+      if (file === undefined) return null;
+      if (file !== "") args.push("--params-file", file);
+    }
     for (const [key, value] of answers)
       args.push("--argument", `${key}:=${value}`);
     args.push("--name", name, "--description", description);
@@ -212,6 +239,30 @@ export class AddWizard {
     if (way.inFile && name === way.name) args.push("--replace");
     // Everything is given: rbm asks nothing.
     return { args: [...args, "--yes"], name };
+  }
+
+  /** The parameter file a node reads its parameters from, among those of its package; "" for none. Undefined when the question was left. */
+  private paramsFile(way: Way): Thenable<string | undefined> {
+    return vscode.window
+      .showQuickPick(
+        [
+          {
+            label: "$(circle-outline) No parameter file",
+            description: "the parameters as the command line gives them",
+            file: "",
+          },
+          ...way.configFiles.map((file) => ({
+            label: `$(file-code) ${file}`,
+            description: "a parameter file of the package",
+            file,
+          })),
+        ],
+        {
+          title: `Add a Service: ${way.target}`,
+          placeHolder: "A parameter file for the node?",
+        },
+      )
+      .then((picked) => picked?.file);
   }
 
   /** A value for each argument of the way. Null when the questions are left; under `--yes` rbm refuses a way whose argument without a default has no value. */

@@ -26,11 +26,14 @@ import {
   scopesOf,
 } from "./file.ts";
 import {
+  OFFERED,
   POLICIES,
   RESTARTS,
   ROOT,
+  SAID_OF,
   SHELLS,
   TARGETS,
+  UNIT_KEYS,
   UNIT_SETTINGS,
   detailOf,
   fieldsAt,
@@ -143,6 +146,14 @@ export function placeAt(file: RbmFile, at: number): Place {
       place.replace = { start: at, end: at };
       return place;
     }
+    // The line so far is a key that ends with its dot, and the parser kept no entry of it, as at the end of a file: the parts before the dot are the path.
+    const typed = /^\s*((?:[A-Za-z0-9_-]+\.)+)$/.exec(
+      file.text.slice(doc.lineStarts[lineOf(doc, at)], at),
+    );
+    if (!entry && typed) {
+      place.before = typed[1].split(".").slice(0, -1);
+      return place;
+    }
     place.part = entry
       ? (key.find((p) => p.start <= at && at <= p.end) ?? null)
       : null;
@@ -197,6 +208,15 @@ export function variableNames(file: RbmFile): string[] {
   return [...names].sort();
 }
 
+/** The manager the file names, when it names one: the section of the other is not offered, as a file is for one manager. */
+function otherManager(file: RbmFile): string | null {
+  const said = (name: string): boolean =>
+    file.leaves.some((leaf) => leaf.path[0] === name);
+  if (said("systemd")) return "launchd";
+  if (said("launchd")) return "systemd";
+  return null;
+}
+
 /** What can be written where the cursor is in a key: what the path holds, less what the scope has already. */
 function settingsAt(file: RbmFile, place: Place): Suggestion[] {
   const others = place.entries.filter((entry) => entry !== place.entry);
@@ -213,21 +233,41 @@ function settingsAt(file: RbmFile, place: Place): Suggestion[] {
     );
   const fields = fieldsAt([...place.path, ...place.before]);
   if (fields.kind === "none") return [];
-  // A variable takes any name: the file's are offered; a setting of a unit, the ones robots often set.
-  if (fields.kind === "variables" || fields.kind === "unit") {
+  // A variable takes any name: the file's are offered; a setting of a unit, the ones robots often set; a key of the `[Unit]` section, the same.
+  if (
+    fields.kind === "variables" ||
+    fields.kind === "unit" ||
+    fields.kind === "unit-keys"
+  ) {
     const names =
-      fields.kind === "variables" ? variableNames(file) : UNIT_SETTINGS;
+      fields.kind === "variables"
+        ? variableNames(file)
+        : fields.kind === "unit"
+          ? UNIT_SETTINGS
+          : UNIT_KEYS;
+    const detail =
+      fields.kind === "unit"
+        ? "a setting of the unit"
+        : fields.kind === "unit-keys"
+          ? "a key of the `[Unit]` section"
+          : undefined;
     return names
       .filter((name) => !has.has(name))
       .map((name) => ({
         label: name,
         kind: "variable" as const,
-        ...(fields.kind === "unit" ? { detail: "a setting of the unit" } : {}),
+        ...(detail ? { detail } : {}),
         replace: place.replace,
       }));
   }
+  // At the top of the file, the section of the manager the file does not name.
+  const other =
+    place.path.length === 0 && place.before.length === 0
+      ? otherManager(file)
+      : null;
   return fields.settings
     .filter((field) => field.name !== typed || field.snippet !== undefined)
+    .filter((field) => field.name !== other)
     .filter(
       (field) => !file.tables.has(field.name) || field.name === "services",
     )
@@ -250,10 +290,13 @@ function settingsAt(file: RbmFile, place: Place): Suggestion[] {
 
 /** The tables that can be opened where a header is being written. */
 function tablesAt(file: RbmFile, place: Place): Suggestion[] {
+  // A file is for one manager, whatever header is being written.
+  const other = otherManager(file);
   // A table is opened once: `[[services]]` as often as there are services.
   return ROOT.filter(
     (field) =>
       field.type !== "list" &&
+      field.name !== other &&
       (field.name === "services" || !file.tables.has(field.name)),
   )
     .filter(
@@ -292,6 +335,16 @@ export function valuesOf(
       return around.scripts ?? [];
     case "submodules":
       return around.submodules ?? [];
+    case "interval":
+      return ["10s", "30s", "1m"];
+    case "timeout":
+      return ["5s", "10s", "30s"];
+    case "start_period":
+      return ["0s", "10s", "30s", "1m"];
+    case "retries":
+      return ["3", "5"];
+    case "confirm_sec":
+      return ["0", "2", "5"];
     case "requires": {
       // The other services of the file.
       const mine = file.services.find((service) => owns(service, entry))?.name
@@ -308,6 +361,61 @@ export function valuesOf(
   }
 }
 
+/** A whole number and a boolean are written bare; everything else is a string, in quotes. */
+function bare(setting: string): boolean {
+  return (
+    setting === "enable" || setting === "retries" || setting === "confirm_sec"
+  );
+}
+
+/** The words of a `healthcheck.test`: a command first, then what the command takes. */
+function testItems(place: Place): Suggestion[] {
+  const items = place.value?.kind === "array" ? place.value.items : [];
+  const offer = (
+    word: string,
+    insert: string,
+    detail: string,
+    documentation?: string,
+  ): Suggestion => ({
+    label: word,
+    kind: "value",
+    detail,
+    ...(documentation ? { documentation } : {}),
+    insert,
+    replace: place.replace,
+  });
+  // The word goes where the cursor is before the first item; an array left open takes the lines after it in, as the scanner recovers.
+  const first = items[0];
+  if (
+    !first ||
+    place.item === first ||
+    (place.item === undefined && place.replace.start <= first.start)
+  ) {
+    return OFFERED.map((command) =>
+      offer(
+        command,
+        quote(command),
+        "a command of a health check",
+        SAID_OF[command],
+      ),
+    );
+  }
+  const command = scalar(items[0]);
+  const taken: Record<string, [string, string]> = {
+    "CMD-SHELL": [
+      "curl -f http://localhost:8765/health",
+      "a line for the shell of the service",
+    ],
+    LOG: ["EtherCAT connected", "a line of the log of the service"],
+    PORT: ["8765", "a port, or HOST:PORT"],
+    URL: ["http://localhost:8765/health", "an http address"],
+  };
+  const example = command ? taken[command] : undefined;
+  if (!example) return [];
+  const [word, detail] = example;
+  return [offer(word, /^\d+$/.test(word) ? word : quote(word), detail)];
+}
+
 /** What can be written at `at`. */
 export function suggest(
   file: RbmFile,
@@ -317,12 +425,19 @@ export function suggest(
   const place = placeAt(file, at);
   if (place.header) return tablesAt(file, place);
   if (place.key) return settingsAt(file, place);
+  // The items of `healthcheck.test`, under a service: its command, then what the command takes.
+  if (
+    place.setting === "test" &&
+    (place.path.at(-1) === "healthcheck" ||
+      place.entry?.parts[0]?.name === "healthcheck")
+  )
+    return testItems(place);
   // A boolean is written bare; everything else is a string, in quotes.
   return valuesOf(place.setting, file, around, place.entry).map((word) => ({
     label: word,
     kind: "value" as const,
     detail: "value",
-    insert: place.setting === "enable" ? word : quote(word),
+    insert: bare(place.setting) ? word : quote(word),
     replace: place.replace,
   }));
 }

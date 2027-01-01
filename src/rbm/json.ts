@@ -3,9 +3,23 @@
  * may grow, and a document this extension misreads is refused, not guessed at.
  */
 
-/** What a service is doing: `active`, `changing`, `failed`, `inactive`, or `missing` when its unit is not installed. */
+/** What a service is doing: `active`, `changing`, `failed`, `inactive`, `missing` when its unit is not installed, or `restarting` while systemd starts it again. */
 export type ServiceState =
-  "active" | "changing" | "failed" | "inactive" | "missing";
+  "active" | "changing" | "failed" | "inactive" | "missing" | "restarting";
+
+/** What the health check of a service says, as rbm runs it. */
+export type HealthStatus = "starting" | "healthy" | "unhealthy";
+
+export interface Health {
+  status: HealthStatus;
+  /** What fails, line by line, while the service is unhealthy. */
+  failing: string[];
+  /** Runs failed in a row. */
+  failures: number;
+}
+
+/** How a service ended, as its manager says: by an exit status, or by a signal. */
+export type Exit = { status: number } | { signal: string };
 
 export interface ServiceStatus {
   /** As the command line takes it: the name of the unit without its suffix. */
@@ -18,13 +32,27 @@ export interface ServiceStatus {
   state: ServiceState;
   /** What systemd says beyond the state, as `running` or `dead`. */
   subState: string | null;
+  /** `active`, `activating`, `failed` or another word of systemd. */
+  activeState: string | null;
+  /** `loaded` or `not-found`, as systemd says of the unit. */
+  loadState: string | null;
   /** `enabled`, `disabled` or `static`, as systemd says of the unit file. */
   unitFileState: string | null;
+  /** How long the unit is active, in seconds; null where it is not. */
+  activeForSeconds: number | null;
+  /** How many times the manager started the unit again. */
+  restarts: number | null;
+  /** `success`, `exit-code` or another word of systemd. */
+  result: string | null;
+  /** How the service ended the last time, when it did. */
+  exit: Exit | null;
   /** Whether the commands that take no names start it, and stop it. */
   start: Policy | null;
   stop: Policy | null;
   enable: boolean | null;
   requires: string[] | null;
+  /** What its health check says; null where the service has none, or no unit. */
+  health: Health | null;
   /** What to do about it, where there is something. */
   hint: string | null;
 }
@@ -36,7 +64,9 @@ export interface Summary {
   services: number;
   active: number;
   inactive: number;
+  /** Services that failed, those restarting among them. */
   failed: number;
+  restarting: number;
   changing: number;
 }
 
@@ -107,9 +137,26 @@ export interface Package {
 export interface Listing {
   workspace: string;
   file: string;
+  /** Whether the workspace is built: `rbm add` finds nothing in one that is not. */
+  built: boolean;
   /** The source scripts of the file that are not there. */
   missing: string[];
   packages: Package[];
+}
+
+/** What a check of `rbm doctor` says. */
+export interface Check {
+  /** The manager, `ros`, `commands`, a unit, or `variables`. */
+  name: string;
+  status: "ok" | "warning" | "error";
+  message: string;
+  /** What to do about it, where there is something. */
+  help: string | null;
+}
+
+export interface Doctor {
+  summary: { checks: number; ok: number; warnings: number; errors: number };
+  checks: Check[];
 }
 
 type Json = unknown;
@@ -209,6 +256,7 @@ const STATES: ServiceState[] = [
   "failed",
   "inactive",
   "missing",
+  "restarting",
 ];
 
 function state(value: Json, name: string): ServiceState {
@@ -222,6 +270,27 @@ const policy: Read<Policy> = (value, name) => {
   return word === "manual" ? "manual" : "auto";
 };
 
+const exit: Read<Exit> = (value, name) => {
+  const one = object(value, name);
+  return "status" in one
+    ? { status: field(one, "status", number, 0, name) }
+    : { signal: field(one, "signal", text, "", name) };
+};
+
+const health: Read<Health> = (value, name) => {
+  const one = object(value, name);
+  const word = field(one, "status", text, "", name);
+  const statuses: HealthStatus[] = ["starting", "healthy", "unhealthy"];
+  return {
+    // A word a newer rbm writes is shown as the worst this extension knows.
+    status: statuses.includes(word as HealthStatus)
+      ? (word as HealthStatus)
+      : "unhealthy",
+    failing: field(one, "failing", list(text), [], name),
+    failures: field(one, "failures", number, 0, name),
+  };
+};
+
 const summary: Read<Summary> = (value, name) => {
   const count = object(value, name);
   return {
@@ -229,6 +298,7 @@ const summary: Read<Summary> = (value, name) => {
     active: field(count, "active", number, 0, name),
     inactive: field(count, "inactive", number, 0, name),
     failed: field(count, "failed", number, 0, name),
+    restarting: field(count, "restarting", number, 0, name),
     changing: field(count, "changing", number, 0, name),
   };
 };
@@ -245,11 +315,18 @@ const service: Read<ServiceStatus> = (value, name) => {
     command: has("command", maybe(text), null),
     state: has("state", state, "inactive"),
     subState: has("sub_state", maybe(text), null),
+    activeState: has("active_state", maybe(text), null),
+    loadState: has("load_state", maybe(text), null),
     unitFileState: has("unit_file_state", maybe(text), null),
+    activeForSeconds: has("active_for_seconds", maybe(number), null),
+    restarts: has("restarts", maybe(number), null),
+    result: has("result", maybe(text), null),
+    exit: has("exit", maybe(exit), null),
     start: has("start", maybe(policy), null),
     stop: has("stop", maybe(policy), null),
     enable: has("enable", maybe(flag), null),
     requires: has("requires", maybe(list(text)), null),
+    health: has("health", maybe(health), null),
     hint: has("hint", maybe(text), null),
   };
 };
@@ -288,6 +365,7 @@ export function readStatus(output: string): Status {
         active: 0,
         inactive: 0,
         failed: 0,
+        restarting: 0,
         changing: 0,
       }),
       workspace: field(one, "workspace", maybe(text), null),
@@ -344,8 +422,44 @@ export function readListing(output: string): Listing {
     return {
       workspace: field(one, "workspace", text, ""),
       file: field(one, "file", text, ""),
+      // An rbm that does not say built the workspace it lists.
+      built: field(one, "built", flag, true),
       missing: field(one, "missing", list(text), []),
       packages: field(one, "packages", list(listed), []),
+    };
+  });
+}
+
+const check: Read<Check> = (value, name) => {
+  const one = object(value, name);
+  const has = <T>(key: string, read: Read<T>, fallback: T): T =>
+    field(one, key, read, fallback, name);
+  const word = has("status", text, "");
+  const statuses: Check["status"][] = ["ok", "warning", "error"];
+  return {
+    name: has("name", text, ""),
+    // A word a newer rbm writes is shown as the worst this extension knows.
+    status: statuses.includes(word as Check["status"])
+      ? (word as Check["status"])
+      : "error",
+    message: has("message", text, ""),
+    help: has("help", maybe(text), null),
+  };
+};
+
+/** What `rbm doctor --json` says. It exits with 101 where a check is an error, the document saying which. */
+export function readDoctor(output: string): Doctor {
+  return read(output, "doctor --json", (value) => {
+    const one = object(value, "the document");
+    const count = field(one, "summary", object, {}, "the document");
+    return {
+      summary: {
+        checks: field(count, "checks", number, 0, "summary"),
+        ok: field(count, "ok", number, 0, "summary"),
+        warnings: field(count, "warnings", number, 0, "summary"),
+        errors: field(count, "errors", number, 0, "summary"),
+      },
+      checks: field(one, "checks", list(check), []),
     };
   });
 }

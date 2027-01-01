@@ -21,6 +21,8 @@
     "ros",
     "ros2",
     "systemd",
+    "launchd",
+    "healthcheck",
     "rbm",
     "toml"
   ],
@@ -91,7 +93,7 @@
         "rbm.codeLens.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Show the buttons above services and settings in rbm.toml: above a service what may be done to it as it is, start, stop, restart and logs, and More for its settings; above the file apply, build and status."
+          "description": "Show the buttons above services and settings in rbm.toml: above a service what may be done to it as it is, start, stop, restart and logs, and More for its settings; above the file apply, build, status, doctor and add."
         },
         "rbm.format.align": {
           "type": "boolean",
@@ -225,6 +227,26 @@
         "icon": "$(settings-gear)"
       },
       {
+        "command": "rbm.set.build",
+        "title": "Set colcon Build Defaults (rbm set build)",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "rbm.set.wsl",
+        "title": "Turn systemd on in WSL (rbm set wsl)",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "rbm.doctor",
+        "title": "Check the Machine and the Workspace (rbm doctor)",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "rbm.upgrade",
+        "title": "Upgrade the rbm CLI (rbm upgrade)",
+        "icon": "$(cloud-download)"
+      },
+      {
         "command": "rbm.install",
         "title": "Install the rbm CLI on This Machine",
         "icon": "$(cloud-download)"
@@ -332,6 +354,22 @@
           "when": "rbm.installed"
         },
         {
+          "command": "rbm.set.build",
+          "when": "rbm.installed"
+        },
+        {
+          "command": "rbm.set.wsl",
+          "when": "rbm.installed && isWSL"
+        },
+        {
+          "command": "rbm.doctor",
+          "when": "rbm.workspace"
+        },
+        {
+          "command": "rbm.upgrade",
+          "when": "rbm.installed"
+        },
+        {
           "command": "rbm.install",
           "when": "!rbm.installed"
         }
@@ -343,19 +381,24 @@
           "group": "rbm@1"
         },
         {
-          "command": "rbm.add",
+          "command": "rbm.doctor",
           "when": "editorLangId == rbm && rbm.installed",
           "group": "rbm@2"
         },
         {
+          "command": "rbm.add",
+          "when": "editorLangId == rbm && rbm.installed",
+          "group": "rbm@3"
+        },
+        {
           "command": "rbm.service.edit",
           "when": "editorLangId == rbm",
-          "group": "rbm@3"
+          "group": "rbm@4"
         },
         {
           "command": "rbm.environment.add",
           "when": "editorLangId == rbm",
-          "group": "rbm@4"
+          "group": "rbm@5"
         }
       ],
       "view/title": [
@@ -373,6 +416,11 @@
           "command": "rbm.init",
           "when": "view == rbm.services && rbm.installed",
           "group": "navigation@3"
+        },
+        {
+          "command": "rbm.doctor",
+          "when": "view == rbm.services && rbm.installed",
+          "group": "navigation@4"
         },
         {
           "command": "rbm.refresh",
