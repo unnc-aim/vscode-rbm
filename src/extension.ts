@@ -4,9 +4,9 @@
  */
 
 import * as vscode from "vscode";
-import { DebugAdapterInlineImplementation } from "vscode";
 import { Binary, type Rbm } from "./cli/binary.ts";
 import { Runner } from "./cli/run.ts";
+import { Terminals } from "./cli/terminal.ts";
 import { AddWizard } from "./commands/add.ts";
 import { Targets } from "./commands/common.ts";
 import { Doctor } from "./commands/doctor.ts";
@@ -21,10 +21,6 @@ import { Submodules } from "./commands/submodule.ts";
 import type { Tools } from "./commands/tools.ts";
 import { Window } from "./commands/window.ts";
 import { WorkspaceCommands } from "./commands/workspace.ts";
-import { Session } from "./debug/adapter.ts";
-import { Configurations, directoryOf } from "./debug/configs.ts";
-import { launchOf, TYPE } from "./debug/launch.ts";
-import { followSessions } from "./debug/sessions.ts";
 import { Reload } from "./dev/reload.ts";
 import { Lenses } from "./providers/codelens.ts";
 import { Completion, TRIGGERS } from "./providers/completion.ts";
@@ -81,13 +77,21 @@ export function activate(context: vscode.ExtensionContext): void {
       );
     },
   );
+  const lines = (): number =>
+    vscode.workspace.getConfiguration("rbm.logs").get("lines", 100);
+  // What a terminal ran ended: the services are asked what they are doing again.
+  const terminals = new Terminals(
+    () => binary.current,
+    lines,
+    () => void status.refresh(),
+  );
   const tools: Tools = {
     runner,
+    terminals,
     log,
     binary: () => binary.current,
     tree,
-    lines: () =>
-      vscode.workspace.getConfiguration("rbm.logs").get("lines", 100),
+    lines,
   };
 
   const targets = new Targets(tree);
@@ -144,6 +148,7 @@ export function activate(context: vscode.ExtensionContext): void {
     status,
     tree,
     bar,
+    terminals,
     new Diagnostics(),
     vscode.languages.registerCompletionItemProvider(
       RBM_TOML,
@@ -211,27 +216,6 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("rbm.refresh", panel.refresh),
     vscode.commands.registerCommand("rbm.openConfig", panel.openConfig),
     vscode.commands.registerCommand("rbm.showOutput", panel.showOutput),
-    vscode.debug.registerDebugConfigurationProvider(
-      TYPE,
-      new Configurations(tree),
-    ),
-    vscode.debug.registerDebugAdapterDescriptorFactory(TYPE, {
-      createDebugAdapterDescriptor(
-        session: vscode.DebugSession,
-      ): vscode.DebugAdapterDescriptor {
-        const directory = directoryOf(
-          session.configuration,
-          session.workspaceFolder,
-          tree,
-        );
-        return new DebugAdapterInlineImplementation(
-          new Session(
-            launchOf(session.configuration, directory, tools.lines()),
-            runner,
-          ),
-        );
-      },
-    }),
     binary.onDidChange(settled),
     runner.onDidRun(() => void status.refresh()),
     // What the services are doing changed: the rows say it, and so do the buttons above them.
@@ -243,7 +227,6 @@ export function activate(context: vscode.ExtensionContext): void {
     tree.onDidChangeVisibility(pace),
     vscode.window.onDidChangeVisibleTextEditors(pace),
     vscode.window.onDidChangeActiveTextEditor(pace),
-    ...followSessions(),
     // `scripts/dev.sh` writes the marker after installing a build over this one.
     new Reload(context.extensionPath, (what) => {
       log.info(

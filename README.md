@@ -45,7 +45,7 @@ All of them are in the Command Palette; most ask which workspace or which servic
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Apply: Write Units, Start, Enable**                | `rbm apply`: the unit files are written, the services started and enabled on boot, those whose file changed restarted; rbm waits for them to stay up and to become healthy. Where one did not, a warning names the first and the rest are in the Output. |
 | **Write Unit Files (rbm install)**                   | `rbm install`: the units are written, nothing is started.                                                                                                                                                                                                |
-| **Start / Stop / Restart / Show Service Logs**       | `rbm start`, `rbm stop`, `rbm restart`. Logs shows the last lines of the journal in a debug session and follows it; the service is left as it is.                                                                                                        |
+| **Start / Stop / Restart / Show Service Logs**       | `rbm start`, `rbm stop`, `rbm restart`, in the integrated terminal, in the workspace of the service. Logs follows the journal there and leaves the service as it is.                                                                                     |
 | **Enable / Disable Service on Boot**                 | `rbm enable`, `rbm disable`.                                                                                                                                                                                                                             |
 | **Uninstall Services**                               | `rbm uninstall`, after a question.                                                                                                                                                                                                                       |
 | **Prune the Units Whose rbm.toml Is Gone**           | `rbm prune`, after a question.                                                                                                                                                                                                                           |
@@ -76,51 +76,15 @@ In the **Run and Debug** panel: the `rbm.toml` files from the folders of the win
 
 Every output of `rbm` goes to the **RBM** output channel.
 
-## Run and Debug
+## The integrated terminal
 
-A service runs as a debug session: it is started with `rbm start`, and its journal goes into the Debug Console for as long as it lives. The Stop button stops the service; a new session for a service ends the old one. **Logs** is a session of the journal alone: the service is not started, and its Stop button ends the session only. With no `launch.json`, VS Code offers one with a configuration per service:
+A service is started, stopped and restarted in a terminal of its own, `RBM: talker`, opened in the workspace of the service. The command runs there as it would at a terminal of the user's own, and rbm asks in it for what it needs, the password of sudo included. The terminal stays: the next action on the service goes to it, and when the command ends the services are asked what they are doing again.
 
-```json
-{
-  "version": "0.2.0",
-  "configurations": [
-    {
-      "type": "rbm",
-      "request": "launch",
-      "name": "Start talker",
-      "service": "talker"
-    },
-    {
-      "type": "rbm",
-      "request": "launch",
-      "name": "Stop talker",
-      "service": "talker",
-      "action": "stop"
-    },
-    {
-      "type": "rbm",
-      "request": "launch",
-      "name": "RBM: Pick a service"
-    }
-  ]
-}
-```
-
-| Property           | Meaning                                                                                                                                                                      |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `service`          | As `rbm start` takes it: the name, with or without `.service`; `--all` for every service, those that start only when named included. Left out, one is picked when it starts. |
-| `action`           | `start` (the default), `stop`, `restart` or `logs`. A stop ends the session at once; logs shows the journal alone and leaves the service as it is.                           |
-| `directory`        | Where rbm runs: the one named, else the workspace of the service as the view reads it, else the folder of the `launch.json`.                                                 |
-| `config`           | The `rbm.toml` to act on; the nearest one by default.                                                                                                                        |
-| `stopOnDisconnect` | `true` by default: the Stop button stops the service.                                                                                                                        |
-| `followLogs`       | `true` by default: the journal goes into the Debug Console.                                                                                                                  |
-| `lines`            | How many lines of the past the journal starts with; `rbm.logs.lines` by default.                                                                                             |
-
-The session is not a debugger: nothing is attached to the process of the service.
+**Logs** follows the journal in a second terminal, `RBM: logs talker`, with `rbm logs` and its viewer: scroll, `/` to filter, `q` to quit. The service is left as it is, and quitting the viewer or closing the terminal ends the following only. Chosen again while the journal is followed, that terminal is shown, not a second viewer. Where the shell of the terminal has no shell integration, a journal opens a terminal of its own each time.
 
 ## rbm and root
 
-The commands that touch systemd need root. rbm elevates itself; the extension asks for the password in a box, gives it to rbm through an askpass helper that lives as long as the one command, and keeps it in the memory of this window for 5 minutes (`rbm.password.cacheMinutes`). It is never written to a file or to the log.
+The commands that touch systemd need root. rbm elevates itself; the extension asks for the password in a box, gives it to rbm through an askpass helper that lives as long as the one command, and keeps it in the memory of this window for 5 minutes (`rbm.password.cacheMinutes`). It is never written to a file or to the log. In the integrated terminal rbm asks for the password there itself, as at any terminal.
 
 **Install the rbm CLI on This Machine** runs the installer of the rbm repository for the whole system: the binary, the completion and the startup files. **Upgrade the rbm CLI** runs `rbm upgrade`, which puts the latest release in its place; the version the window knows is read again after it.
 

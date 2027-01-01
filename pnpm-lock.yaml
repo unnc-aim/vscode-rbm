@@ -16,12 +16,6 @@ importers:
       "@types/vscode":
         specifier: 1.100.0
         version: 1.100.0
-      "@vscode/debugadapter":
-        specifier: 1.68.0
-        version: 1.68.0
-      "@vscode/debugprotocol":
-        specifier: 1.68.0
-        version: 1.68.0
       "@vscode/vsce":
         specifier: ^4.1.1
         version: 4.1.1
@@ -788,19 +782,6 @@ packages:
         integrity: sha512-KZlacW7zFdcIOAcpNiV5U9fy0Tfgw7xdEc4rVyuUtQS+UR1Sn32PXuAz+AJ70Y0yzTWh62/pEEpFmWUJl6YySw==,
       }
     engines: { node: ">=22.0.0" }
-
-  "@vscode/debugadapter@1.68.0":
-    resolution:
-      {
-        integrity: sha512-D6gk5Fw2y4FV8oYmltoXpj+VAZexxJFopN/mcZ6YcgzQE9dgq2L45Aj3GLxScJOD6GeLILcxJIaA8l3v11esGg==,
-      }
-    engines: { node: ">=14" }
-
-  "@vscode/debugprotocol@1.68.0":
-    resolution:
-      {
-        integrity: sha512-2J27dysaXmvnfuhFGhfeuxfHRXunqNPxtBoR3koiTOA9rdxWNDTa1zIFLCFMSHJ9MPTPKFcBeblsyaCJCIlQxg==,
-      }
 
   "@vscode/vsce-sign-alpine-arm64@2.0.8":
     resolution:
@@ -2393,12 +2374,6 @@ snapshots:
       tslib: 2.9.1
     transitivePeerDependencies:
       - supports-color
-
-  "@vscode/debugadapter@1.68.0":
-    dependencies:
-      "@vscode/debugprotocol": 1.68.0
-
-  "@vscode/debugprotocol@1.68.0": {}
 
   "@vscode/vsce-sign-alpine-arm64@2.0.8":
     optional: true

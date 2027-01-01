@@ -588,89 +588,6 @@
         "contents": "Open a folder that holds a ROS workspace to see its services.",
         "when": "!workspaceFolderCount"
       }
-    ],
-    "debuggers": [
-      {
-        "type": "rbm",
-        "label": "RBM Service",
-        "languages": [],
-        "configurationSnippets": [
-          {
-            "label": "RBM: Start a service",
-            "description": "Start a service of the workspace and follow its logs",
-            "body": {
-              "type": "rbm",
-              "request": "launch",
-              "name": "RBM: Start ${1:service}",
-              "service": "^\"${1:service}\""
-            }
-          },
-          {
-            "label": "RBM: Stop a service",
-            "description": "Stop a service of the workspace; the session ends at once",
-            "body": {
-              "type": "rbm",
-              "request": "launch",
-              "name": "RBM: Stop ${1:service}",
-              "service": "^\"${1:service}\"",
-              "action": "stop"
-            }
-          },
-          {
-            "label": "RBM: Start or stop a service, picked on start",
-            "description": "A service to pick from the RBM Services view each time it runs",
-            "body": {
-              "type": "rbm",
-              "request": "launch",
-              "name": "RBM: Pick a service"
-            }
-          }
-        ],
-        "configurationAttributes": {
-          "launch": {
-            "properties": {
-              "service": {
-                "type": "string",
-                "markdownDescription": "The service, as `rbm start` takes it: the name with or without `.service`; `--all` for every service, those that start only when named included. Left out, one is picked when the session starts."
-              },
-              "action": {
-                "type": "string",
-                "enum": [
-                  "start",
-                  "stop",
-                  "restart"
-                ],
-                "default": "start",
-                "description": "What the session does when it starts."
-              },
-              "directory": {
-                "type": "string",
-                "description": "The directory rbm runs in: the workspace the service is declared in, by default.",
-                "markdownDescription": "Where rbm runs. By default the workspace of the service as the RBM Services view reads it, else the folder of this launch.json."
-              },
-              "config": {
-                "type": "string",
-                "description": "The rbm.toml to act on. The nearest one by default."
-              },
-              "stopOnDisconnect": {
-                "type": "boolean",
-                "default": true,
-                "description": "Stop the service when the session ends."
-              },
-              "followLogs": {
-                "type": "boolean",
-                "default": true,
-                "description": "Stream the journal of the service into the Debug Console."
-              },
-              "lines": {
-                "type": "number",
-                "default": 100,
-                "description": "How many lines of the past the journal starts with. The setting `rbm.logs.lines` by default."
-              }
-            }
-          }
-        }
-      }
     ]
   },
   "scripts": {
@@ -690,8 +607,6 @@
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.0.0",
     "@types/vscode": "1.100.0",
-    "@vscode/debugadapter": "1.68.0",
-    "@vscode/debugprotocol": "1.68.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
     "eslint": "^10.17.0",

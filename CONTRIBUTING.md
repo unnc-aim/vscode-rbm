@@ -36,7 +36,7 @@ Work lands on `develop`: a branch is cut from it, and its pull request goes back
 | Field       | Required | Rule                                                                                                  |
 | ----------- | -------- | ----------------------------------------------------------------------------------------------------- |
 | `<type>`    | yes      | `feat` \| `fix` \| `docs` \| `style` \| `refactor` \| `test` \| `chore` \| `perf` \| `ci` \| `build`  |
-| `<scope>`   | no       | the module, like `add`, `view`, `debug`                                                               |
+| `<scope>`   | no       | the module, like `add`, `view`, `terminal`                                                            |
 | `<subject>` | yes      | **≤ 50 chars**, imperative mood (`add`, not `added`), lowercase first letter, no trailing punctuation |
 | `<body>`    | no       | why and how, lines at **≤ 72 chars**                                                                  |
 | `<footer>`  | no       | `BREAKING CHANGE: …`, `Closes #12`                                                                    |

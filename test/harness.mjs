@@ -2,7 +2,7 @@
  * Runs the bundle of the extension against a stand-in for the `vscode` module
  * and a stand-in for rbm (`rbm-fake.sh` beside it): what VS Code alone can
  * exercise — the registration, the providers on a document, the commands, the
- * view, a debug session — goes through here without touching a service. The
+ * view, the integrated terminal — goes through here without touching a service. The
  * workspaces and the calls of one run are written in a directory of the
  * system's own, removed at the end (kept with RBM_HARNESS_KEEP, to look into).
  * No rbm runs but the stand-in, and nothing is fetched.
@@ -15,7 +15,6 @@ import { createRequire } from "node:module";
 import Module from "node:module";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -267,9 +266,54 @@ class WorkspaceEdit {
     for (const { uri, edits } of this.changes.values()) yield [uri, edits];
   }
 }
-class DebugAdapterInline {
-  constructor(debugAdapter) {
-    this.debugAdapter = debugAdapter;
+// --- the integrated terminal
+const integrations = new Emitter();
+const executionsStarted = new Emitter();
+const executionsEnded = new Emitter();
+const closedTerminals = new Emitter();
+// The terminals the window was asked for, and whether the next ones get their shell integration.
+const terminals = { all: [], silent: false };
+class TerminalShellExecution {
+  constructor(terminal, commandLine) {
+    this.terminal = terminal;
+    this.commandLine = { value: commandLine, confidence: 2, isTrusted: true };
+    this.cwd = terminal.shellIntegration?.cwd;
+  }
+  // The command ends, as the shell says so.
+  finish(exitCode) {
+    executionsEnded.fire({
+      terminal: this.terminal,
+      shellIntegration: this.terminal.shellIntegration,
+      execution: this,
+      exitCode,
+    });
+  }
+  async *read() {}
+}
+class Terminal {
+  constructor(options) {
+    Object.assign(this, {
+      name: options.name ?? "",
+      cwd: options.cwd,
+      iconPath: options.iconPath,
+      sent: [],
+      executed: [],
+      execution: null,
+      shown: 0,
+      shellIntegration: undefined,
+      exitStatus: undefined,
+      state: { isInteractedWith: false },
+    });
+    terminals.all.push(this);
+  }
+  sendText(text, shouldExecute = true) {
+    this.sent.push(shouldExecute ? text : { inserted: text });
+  }
+  show() {
+    this.shown += 1;
+  }
+  dispose() {
+    closedTerminals.fire(this);
   }
 }
 
@@ -619,6 +663,33 @@ const window = {
     };
   },
   openTextDocument,
+  createTerminal: (options) => {
+    const terminal = new Terminal(options ?? {});
+    // The shell integration comes once the shell is up: at once here, unless the run says the shell has none.
+    if (!terminals.silent)
+      setTimeout(() => {
+        const shellIntegration = {
+          cwd: Uri.file(terminal.cwd ?? "/"),
+          executeCommand: (commandLine) => {
+            const execution = new TerminalShellExecution(terminal, commandLine);
+            terminal.execution = execution;
+            terminal.executed.push(commandLine);
+            executionsStarted.fire({ terminal, shellIntegration, execution });
+            return execution;
+          },
+        };
+        terminal.shellIntegration = shellIntegration;
+        integrations.fire({ terminal, shellIntegration });
+      });
+    return terminal;
+  },
+  get terminals() {
+    return terminals.all;
+  },
+  onDidChangeTerminalShellIntegration: integrations.event,
+  onDidStartTerminalShellExecution: executionsStarted.event,
+  onDidEndTerminalShellExecution: executionsEnded.event,
+  onDidCloseTerminal: closedTerminals.event,
 };
 
 const commands = new Map();
@@ -626,27 +697,6 @@ const unbound = [];
 const context = {};
 // What the window is asked to do on its own, as reloading is: nothing runs here.
 const workbench = [];
-const started = new Emitter();
-const terminated = new Emitter();
-const debug = {
-  registerDebugConfigurationProvider: (type, provider) => {
-    debug.configuration = { type, provider };
-    return new Disposable();
-  },
-  registerDebugAdapterDescriptorFactory: (type, factory) => {
-    debug.factory = { type, factory };
-    return new Disposable();
-  },
-  onDidStartDebugSession: started.event,
-  onDidTerminateDebugSession: terminated.event,
-  async startDebugging(folder, configurationOrCommand) {
-    debug.last = { folder, configurationOrCommand };
-    return true;
-  },
-  async stopDebugging(session) {
-    debug.stopped = session;
-  },
-};
 const vscode = {
   Disposable,
   EventEmitter: Emitter,
@@ -713,11 +763,9 @@ const vscode = {
   StatusBarAlignment: { Left: 1, Right: 2 },
   QuickPickItemKind: { Separator: -1, Default: 0 },
   ProgressLocation: { SourceControl: 1, Window: 10, Notification: 15 },
-  DebugAdapterInlineImplementation: DebugAdapterInline,
   FileType,
   workspace,
   window,
-  debug,
   commands: {
     registerCommand(id, handler, thisArg) {
       // A method that is not an arrow needs its object: VS Code calls a command with none.
@@ -861,7 +909,11 @@ try {
     used.every((id) => registered.includes(id) || id === "rbm.services.focus"),
     used.filter((id) => !registered.includes(id)).join(" "),
   );
-  const debuggers = manifest.contributes.debuggers[0];
+  check(
+    "no debugger is contributed",
+    manifest.contributes.debuggers === undefined,
+    show(Object.keys(manifest.contributes)),
+  );
   check(
     "every command the buttons above the file run is registered",
     used.length > 0 &&
@@ -872,20 +924,6 @@ try {
         "rbm.services.build",
         "rbm.add",
       ].every((id) => id === "rbm.services.focus" || registered.includes(id)),
-  );
-  check(
-    "the debug type is one, and its snippets and attributes agree",
-    debug.configuration?.type === debuggers.type &&
-      debug.factory?.type === debuggers.type &&
-      debuggers.configurationSnippets.every((one) =>
-        Object.keys(one.body).every(
-          (key) =>
-            ["type", "request", "name"].includes(key) ||
-            key in debuggers.configurationAttributes.launch.properties,
-        ),
-      ) &&
-      !("required" in debuggers.configurationAttributes.launch),
-    show(debuggers.configurationSnippets.map((one) => Object.keys(one.body))),
   );
 
   // rbm is found: the fake, with --json.
@@ -991,44 +1029,65 @@ try {
   check(
     "in a workspace that is not trusted, no rbm runs and it is said",
     calls().length === count &&
+      terminals.all.length === 0 &&
       script.prompts.at(-1)?.message?.includes("not trusted"),
     show(script.prompts.at(-1)),
   );
   harness.trusted = true;
 
-  // Start from a button above the file, and from the row of the view.
+  // Start from a button above the file, and from the row of the view: in the integrated terminal.
   script.prompts.length = 0;
+  let made = [];
+  const bin = `${ROOT}/bin`;
+  const lines = () =>
+    terminals.all.map((one) => [one.name, one.cwd, one.executed, one.sent]);
   await commands.get("rbm.service.start")(ws.toString(), "talker");
-  let made = calls().slice(count);
+  const talkerTerminal = terminals.all.at(-1);
   check(
-    "Start from a CodeLens runs rbm start talker in the workspace, with the helper of sudo",
-    made.some(
-      (c) =>
-        c[1] === "start talker" && c[0] === `${ROOT}/ws` && c[2] === "askpass",
-    ),
-    show(made),
+    "Start opens a terminal of the service in its workspace, and runs rbm start there",
+    terminals.all.length === 1 &&
+      talkerTerminal.name === "RBM: talker" &&
+      talkerTerminal.cwd === `${ROOT}/ws` &&
+      talkerTerminal.iconPath?.id === "rocket" &&
+      talkerTerminal.shown === 1 &&
+      talkerTerminal.executed[0] === `${bin}/rbm start talker`,
+    show(lines()),
   );
   check(
     "Start ended without a word",
     script.prompts.length === 0,
     show(script.prompts),
   );
-  count = calls().length;
-  await commands.get("rbm.service.start")(under[0]);
-  made = calls().slice(count);
+  await commands.get("rbm.service.stop")(under[0]);
   check(
-    "Start from the row of the service runs the same",
-    made.some((c) => c[1] === "start talker" && c[0] === `${ROOT}/ws`),
-    show(made),
+    "Stop from the row of the service goes to the terminal of the service",
+    terminals.all.length === 1 &&
+      talkerTerminal.executed.at(-1) === `${bin}/rbm stop talker`,
+    show(lines()),
+  );
+  count = calls().length;
+  talkerTerminal.execution.finish(0);
+  check(
+    "when the command of a terminal ends, the services are asked what they are doing again",
+    await until(
+      () =>
+        calls()
+          .slice(count)
+          .some((c) => c[1] === "status --json"),
+      1500,
+    ),
+    show(calls().slice(count)),
   );
   script.picks.push((list) => list.find((one) => one.label === "loose"));
-  count = calls().length;
   await commands.get("rbm.service.restart")(under[2]);
-  made = calls().slice(count);
+  const looseTerminal = terminals.all.at(-1);
   check(
-    "Restart from the row of the loose workspace runs there, for the service picked",
-    made.some((c) => c[1] === "restart loose" && c[0] === `${ROOT}/ws/src/b`),
-    show(made),
+    "Restart from the row of the loose workspace opens a terminal in that one, for the service picked",
+    terminals.all.length === 2 &&
+      looseTerminal.name === "RBM: loose" &&
+      looseTerminal.cwd === `${ROOT}/ws/src/b` &&
+      looseTerminal.executed[0] === `${bin}/rbm restart loose`,
+    show(lines()),
   );
   count = calls().length;
   await commands.get("rbm.service.enable")(tree.getChildren(under[1])[0]);
@@ -1038,6 +1097,86 @@ try {
     made.some((c) => c[1] === "enable driver" && c[0] === `${ROOT}/ws/src/a`),
     show(made),
   );
+  // The journal in a terminal of its own. The refresh an ending asked for may still be landing: a status read is not the command's.
+  count = calls().length;
+  await commands.get("rbm.service.logs")(ws.toString(), "talker");
+  const logsTerminal = terminals.all.find(
+    (one) => one.name === "RBM: logs talker",
+  );
+  check(
+    "Show Service Logs follows the journal in a terminal of its own, and nothing else runs",
+    logsTerminal?.cwd === `${ROOT}/ws` &&
+      logsTerminal.executed[0] === `${bin}/rbm logs talker --lines 100` &&
+      calls()
+        .slice(count)
+        .every((c) => c[1] === "status --json"),
+    show([lines(), calls().slice(count)]),
+  );
+  await commands.get("rbm.service.logs")(ws.toString(), "talker");
+  check(
+    "followed still, the journal is shown again and not started twice",
+    logsTerminal.executed.length === 1 && logsTerminal.shown === 2,
+    show([logsTerminal.executed, logsTerminal.shown]),
+  );
+  // The viewer is quit, the setting says other lines, and the shell was taken elsewhere.
+  logsTerminal.execution.finish(0);
+  await sleep(100);
+  workspace.getConfiguration("rbm.logs").update("lines", 5);
+  logsTerminal.shellIntegration.cwd = Uri.file("/elsewhere");
+  await commands.get("rbm.service.logs")(ws.toString(), "talker");
+  check(
+    "the viewer quit, the journal is followed again: the lines the setting says, back in the workspace of the service",
+    logsTerminal.executed[1] ===
+      `cd ${ROOT}/ws && ${bin}/rbm logs talker --lines 5`,
+    show(logsTerminal.executed),
+  );
+  workspace.getConfiguration("rbm.logs").update("lines", 100);
+  logsTerminal.shellIntegration.cwd = Uri.file(`${ROOT}/ws`);
+  // A terminal closed is not used again.
+  logsTerminal.dispose();
+  count = terminals.all.length;
+  await commands.get("rbm.service.logs")(ws.toString(), "talker");
+  check(
+    "a terminal closed is forgotten: a new one follows the journal",
+    terminals.all.length === count + 1 &&
+      terminals.all.at(-1).name === "RBM: logs talker" &&
+      terminals.all.at(-1).executed[0] === `${bin}/rbm logs talker --lines 100`,
+    show(lines()),
+  );
+  // Where the shell has no integration, the line is sent as typed: an action in the terminal of the service, a journal in a new one each time.
+  terminals.silent = true;
+  const driver = tree.getChildren(under[1])[0];
+  await commands.get("rbm.service.restart")(driver);
+  const driverTerminal = terminals.all.at(-1);
+  check(
+    "without the shell integration of a terminal, the line is sent as typed",
+    driverTerminal.name === "RBM: driver" &&
+      driverTerminal.cwd === `${ROOT}/ws/src/a` &&
+      driverTerminal.executed.length === 0 &&
+      driverTerminal.sent[0] === `${bin}/rbm restart driver`,
+    show(lines()),
+  );
+  await commands.get("rbm.service.start")(driver);
+  check(
+    "an action goes to the terminal of the service again, as typed",
+    terminals.all.at(-1) === driverTerminal &&
+      driverTerminal.sent[1] === `${bin}/rbm start driver`,
+    show(lines()),
+  );
+  count = terminals.all.length;
+  await commands.get("rbm.service.logs")(driver);
+  await commands.get("rbm.service.logs")(driver);
+  check(
+    "a journal goes to a new terminal each time where nothing is known of what runs in one",
+    terminals.all.length === count + 2 &&
+      terminals.all
+        .slice(-2)
+        .every(
+          (one) => one.name === "RBM: logs driver" && one.sent.length === 1,
+        ),
+    show(lines()),
+  );
+  terminals.silent = false;
 
   // Register and unregister from the row.
   count = calls().length;
@@ -2432,286 +2571,6 @@ unit.
     show([made.map((c) => c.slice(0, 3)), script.prompts.at(-1)]),
   );
 
-  // The debug configuration.
-  const configurations = debug.configuration.provider;
-  const offered = configurations.provideDebugConfigurations();
-  check(
-    "a start and a stop for every service are offered to launch.json",
-    offered.length === tree.services().length * 2 &&
-      offered[0].service === "talker" &&
-      offered[1].action === "stop" &&
-      offered.every((one) => one.type === "rbm" && one.request === "launch"),
-    show(offered.map((one) => one.name)),
-  );
-  script.picks.push((list) => list.find((one) => one.label === "driver"));
-  const resolved = await configurations.resolveDebugConfiguration(undefined, {
-    type: "rbm",
-    request: "launch",
-    name: "RBM: Pick a service",
-  });
-  check(
-    "a configuration without a service picks one, and runs in its workspace",
-    resolved.service === "driver" &&
-      resolved.directory === `${ROOT}/ws/src/a` &&
-      resolved.name === "RBM: Pick a service",
-    show(resolved),
-  );
-
-  // A session over the Debug Adaptor Protocol.
-  const adapter = debug.factory.factory.createDebugAdapterDescriptor({
-    configuration: {
-      type: "rbm",
-      request: "launch",
-      service: "talker",
-      name: "Start talker",
-    },
-    id: "s1",
-    workspaceFolder: undefined,
-  }).debugAdapter;
-  // What is said over the protocol of a session, both ways.
-  const talk = (session) => {
-    const to = new PassThrough();
-    const from = new PassThrough();
-    session.setRunAsServer();
-    session.start(from, to);
-    const messages = [];
-    let buffered = Buffer.alloc(0);
-    to.on("data", (chunk) => {
-      buffered = Buffer.concat([buffered, chunk]);
-      for (;;) {
-        const end = buffered.indexOf("\r\n\r\n");
-        if (end < 0) return;
-        const length = Number(
-          /Content-Length: (\d+)/.exec(buffered.slice(0, end).toString())[1],
-        );
-        const body = buffered.slice(end + 4, end + 4 + length);
-        buffered = buffered.subarray(end + 4 + length);
-        messages.push(JSON.parse(body.toString()));
-      }
-    });
-    return {
-      messages,
-      send: (message) =>
-        from.write(
-          `Content-Length: ${Buffer.byteLength(JSON.stringify(message))}\r\n\r\n${JSON.stringify(message)}`,
-        ),
-    };
-  };
-  // What VS Code sends to start a session.
-  const begin = (send) => {
-    send({
-      seq: 1,
-      type: "request",
-      command: "initialize",
-      arguments: {
-        adapterID: "rbm",
-        pathFormat: "path",
-        linesStartAt1: true,
-        columnsStartAt1: true,
-      },
-    });
-    send({ seq: 2, type: "request", command: "launch", arguments: {} });
-    send({
-      seq: 3,
-      type: "request",
-      command: "configurationDone",
-      arguments: {},
-    });
-  };
-  const { messages, send } = talk(adapter);
-  begin(send);
-  check(
-    "initialize is answered",
-    await until(() =>
-      messages.some((m) => m.command === "initialize" && m.success === true),
-    ),
-  );
-  await until(
-    () => messages.filter((m) => m.event === "output").length >= 5,
-    6000,
-  );
-  const said = messages
-    .filter((m) => m.event === "output")
-    .map((m) => m.body.output.trim());
-  check(
-    "the session starts the service and shows what rbm said, then follows the journal",
-    said[0] === "rbm start talker" &&
-      said.includes("the fake rbm did: start talker") &&
-      said.includes(
-        "The journal of talker, followed until the session ends.",
-      ) &&
-      said.some((l) => l.includes("fake journal")),
-    show(said),
-  );
-  check(
-    "the journal starts with the lines the setting says, in the workspace of the service",
-    calls().some(
-      (c) =>
-        c[1] === "logs talker --lines 100" &&
-        c[0] === `${ROOT}/ws` &&
-        c[2].startsWith("askpass"),
-    ),
-    show(calls().filter((c) => c[1].startsWith("logs "))),
-  );
-  send({ seq: 4, type: "request", command: "threads", arguments: {} });
-  send({
-    seq: 5,
-    type: "request",
-    command: "stackTrace",
-    arguments: { threadId: 1 },
-  });
-  check(
-    "threads and stackTrace are answered",
-    await until(() =>
-      ["threads", "stackTrace"].every((c) =>
-        messages.some((m) => m.command === c),
-      ),
-    ),
-  );
-  const threads = messages.find((m) => m.command === "threads");
-  const trace = messages.find((m) => m.command === "stackTrace");
-  check(
-    "the service is the one thread, with no stack",
-    threads.success &&
-      threads.body.threads[0].name === "talker" &&
-      trace.success &&
-      trace.body.totalFrames === 0,
-  );
-  count = calls().length;
-  send({ seq: 6, type: "request", command: "disconnect", arguments: {} });
-  check(
-    "disconnect is answered",
-    await until(() =>
-      messages.some((m) => m.command === "disconnect" && m.success === true),
-    ),
-  );
-  await sleep(600);
-  made = calls().slice(count);
-  check(
-    "the Stop button stops the service",
-    made.some((c) => c[1] === "stop talker"),
-    show(made),
-  );
-  await sleep(600);
-  check(
-    "the journal reader is gone",
-    !process
-      ._getActiveHandles()
-      .some(
-        (one) =>
-          one.exitCode === null &&
-          Array.isArray(one.spawnargs) &&
-          one.spawnargs.includes("logs"),
-      ),
-    show(
-      process
-        ._getActiveHandles()
-        .filter((one) => one.exitCode === null && Array.isArray(one.spawnargs))
-        .map((one) => one.spawnargs.join(" ")),
-    ),
-  );
-
-  // Every service at once: the option of each command, and the journal of them all.
-  count = calls().length;
-  const every = talk(
-    debug.factory.factory.createDebugAdapterDescriptor({
-      configuration: {
-        type: "rbm",
-        request: "launch",
-        service: "--all",
-        action: "stop",
-        name: "Stop all",
-      },
-      id: "s9",
-      workspaceFolder: { uri: ws, name: "ws", index: 0 },
-    }).debugAdapter,
-  );
-  begin(every.send);
-  check(
-    "a session for every service stops them all with the option, in the folder of its launch.json, and ends",
-    (await until(() => every.messages.some((m) => m.event === "terminated"))) &&
-      calls()
-        .slice(count)
-        .some((c) => c[1] === "stop --all" && c[0] === `${ROOT}/ws`),
-    show([
-      every.messages.map((m) => m.command ?? m.event),
-      calls()
-        .slice(count)
-        .map((c) => `${c[0]} ${c[1]}`),
-    ]),
-  );
-
-  // Logs from the command: a session that leaves the service as it is.
-  count = calls().length;
-  await commands.get("rbm.service.logs")(ws.toString(), "talker");
-  check(
-    "Show Service Logs starts a session of the logs that stops nothing",
-    debug.last?.configurationOrCommand?.action === "logs" &&
-      debug.last.configurationOrCommand.stopOnDisconnect === false &&
-      calls().length === count,
-    show(debug.last?.configurationOrCommand),
-  );
-  started.fire({ id: "s2", type: "rbm", configuration: { service: "talker" } });
-  await commands.get("rbm.service.logs")(ws.toString(), "talker");
-  check(
-    "a second session of the same service ends the first",
-    debug.stopped?.id === "s2",
-    show(debug.stopped?.id),
-  );
-  terminated.fire({
-    id: "s2",
-    type: "rbm",
-    configuration: { service: "talker" },
-  });
-  await sleep(200);
-  started.fire({ id: "s3", type: "rbm", configuration: { service: "talker" } });
-  await commands.get("rbm.service.logs")(ws.toString(), "talker");
-  check(
-    "one that never says it ended is not waited for past its patience: it went already here",
-    debug.stopped?.id === "s3",
-    show(debug.stopped?.id),
-  );
-
-  // The session those logs start, as VS Code runs it: the journal alone, and the service as it was.
-  count = calls().length;
-  const logs = talk(
-    debug.factory.factory.createDebugAdapterDescriptor({
-      configuration: debug.last.configurationOrCommand,
-      id: "s4",
-      workspaceFolder: undefined,
-    }).debugAdapter,
-  );
-  begin(logs.send);
-  const since = () => calls().slice(count);
-  check(
-    "the session of the logs reads the journal and starts nothing",
-    (await until(() =>
-      logs.messages.some(
-        (m) => m.event === "output" && m.body.output.includes("fake journal"),
-      ),
-    )) &&
-      since().some((c) => c[1] === "logs talker --lines 100") &&
-      !since().some((c) => /^(start|restart|stop) /.test(c[1])),
-    show(since()),
-  );
-  count = calls().length;
-  logs.send({ seq: 4, type: "request", command: "disconnect", arguments: {} });
-  await until(() => logs.messages.some((m) => m.command === "disconnect"));
-  await sleep(600);
-  check(
-    "its Stop button ends the following, and stops nothing",
-    !since().some((c) => c[1].startsWith("stop")) &&
-      !process
-        ._getActiveHandles()
-        .some(
-          (one) =>
-            one.exitCode === null &&
-            Array.isArray(one.spawnargs) &&
-            one.spawnargs.includes("logs"),
-        ),
-    show(since()),
-  );
-
   // An old rbm: no --json.
   workspace.getConfiguration("rbm").update("binaryPath", `${ROOT}/bin/rbm-old`);
   check(
@@ -2737,16 +2596,18 @@ unit.
     show(items.map((one) => one.kind)),
   );
   count = calls().length;
+  const had = JSON.parse(JSON.stringify(lines()));
   await commands.get("rbm.service.start")(ws.toString(), "talker");
+  const talker = lines().find(([name]) => name === "RBM: talker");
   check(
     "status is not read from an rbm without --json, and a command still runs",
-    calls()
-      .slice(count)
-      .some((c) => c[1] === "start talker") &&
+    talker[2].length ===
+      had.find(([name]) => name === "RBM: talker")[2].length + 1 &&
+      talker[2].at(-1) === `${ROOT}/bin/rbm-old start talker` &&
       !calls()
         .slice(count)
         .some((c) => c[1] === "status --json"),
-    show(calls().slice(count)),
+    show([talker[2], calls().slice(count)]),
   );
   check(
     "the status bar says so and points at the installer",
@@ -2789,10 +2650,12 @@ unit.
   );
   check("the status bar hides", bar?.shown === false, show(bar));
   count = calls().length;
+  const kept = JSON.parse(JSON.stringify(lines()));
   await commands.get("rbm.service.start")(ws.toString(), "talker");
   check(
     "a command offers the installer and runs nothing",
     calls().length === count &&
+      show(lines()) === show(kept) &&
       script.prompts.at(-1).words.includes("Install rbm"),
     show(script.prompts.at(-1)),
   );

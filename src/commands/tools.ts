@@ -5,10 +5,13 @@
 import type * as vscode from "vscode";
 import type { Rbm } from "../cli/binary.ts";
 import type { Runner } from "../cli/run.ts";
+import type { Terminals } from "../cli/terminal.ts";
 import type { Tree } from "../view/tree.ts";
 
 export interface Tools {
   runner: Runner;
+  /** The integrated terminal, where a service is started, stopped, restarted and its journal followed. */
+  terminals: Terminals;
   log: vscode.LogOutputChannel;
   /** The rbm of this machine, as last found. */
   binary(): Rbm | null;

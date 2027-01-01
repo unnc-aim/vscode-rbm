@@ -1,10 +1,8 @@
 /**
  * What can be done to one service: started, stopped, restarted, its journal
- * followed in a debug session, enabled on boot or not.
+ * followed, each in the integrated terminal; enabled on boot or not.
  */
 
-import { type Launch, TYPE } from "../debug/launch.ts";
-import { startSession } from "../debug/sessions.ts";
 import { report, ready, saved } from "./common.ts";
 import type { Targets } from "./common.ts";
 import type { Tools } from "./tools.ts";
@@ -19,7 +17,7 @@ export class ServiceCommands {
   stop = (...args: unknown[]): Promise<void> => this.act(args, "stop");
   restart = (...args: unknown[]): Promise<void> => this.act(args, "restart");
 
-  /** `rbm start`, `stop` or `restart` for a service. */
+  /** `rbm start`, `stop` or `restart` for a service, in the terminal of the service. */
   private async act(
     args: unknown[],
     action: "start" | "stop" | "restart",
@@ -28,33 +26,19 @@ export class ServiceCommands {
     const item = await this.targets.service(args);
     if (!item) return;
     await saved(item.node.directory);
-    const name = item.service.name;
-    const outcome = await this.tools.runner.run([action, name], {
-      cwd: item.node.directory,
-      root: true,
-      title: `rbm ${action} ${name}`,
-    });
-    await report(outcome, `${action} ${name}`, this.tools.log);
+    await this.tools.terminals.act(
+      item.service.name,
+      item.node.directory,
+      action,
+    );
   }
 
-  /** The journal of a service in a debug session, which lives until it is stopped; the service is left as it is. */
+  /** The journal of a service in a terminal of its own, which follows it until the user quits; the service is left as it is. */
   logs = async (...args: unknown[]): Promise<void> => {
     if (!ready(this.tools.binary)) return;
     const item = await this.targets.service(args);
     if (!item) return;
-    const name = item.service.name;
-    const launch: Launch = {
-      type: TYPE,
-      request: "launch",
-      name: `Logs ${name}`,
-      service: name,
-      action: "logs",
-      directory: item.node.directory,
-      followLogs: true,
-      stopOnDisconnect: false,
-      lines: this.tools.lines(),
-    };
-    await startSession(launch);
+    await this.tools.terminals.logs(item.service.name, item.node.directory);
   };
 
   enable = (...args: unknown[]): Promise<void> => this.boot(args, "enable");
