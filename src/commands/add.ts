@@ -92,11 +92,11 @@ export class AddWizard {
     }
   }
 
-  /** Builds the workspace with colcon when that is chosen; true when it was built, to look for its packages again. */
+  /** Builds the workspace when that is chosen, with the tool that keeps it; true when it was built, to look for its packages again. */
   private async build(directory: string, workspace: string): Promise<boolean> {
     const choice = await vscode.window.showWarningMessage(
-      `${workspace} is not built: its packages are found in what colcon installs. Build it now?`,
-      "Build with colcon",
+      `${workspace} is not built: its packages are found in what a build installs. Build it now?`,
+      "Build",
     );
     if (!choice) return false;
     // A build is the user's own: it needs no root, and gets no password.
@@ -160,7 +160,7 @@ export class AddWizard {
     if (canGoOutside) items.push(OUTSIDE);
     if (items.length === 0) {
       void vscode.window.showInformationMessage(
-        `No package of ${listing.workspace} has a launch file or an executable. Build the workspace with colcon first.`,
+        `No package of ${listing.workspace} has a launch file or an executable. Build the workspace first.`,
       );
       return undefined;
     }

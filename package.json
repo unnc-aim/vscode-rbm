@@ -178,7 +178,7 @@
       },
       {
         "command": "rbm.services.build",
-        "title": "Build with colcon",
+        "title": "Build the Workspace (rbm build)",
         "icon": "$(tools)"
       },
       {
@@ -227,9 +227,14 @@
         "icon": "$(settings-gear)"
       },
       {
-        "command": "rbm.set.build",
-        "title": "Set colcon Build Defaults (rbm set build)",
+        "command": "rbm.set.colcon",
+        "title": "Set colcon Build Defaults (rbm set colcon)",
         "icon": "$(tools)"
+      },
+      {
+        "command": "rbm.set.catkin",
+        "title": "Set catkin Build Defaults (rbm set catkin)",
+        "icon": "$(package)"
       },
       {
         "command": "rbm.set.wsl",
@@ -354,8 +359,12 @@
           "when": "rbm.installed"
         },
         {
-          "command": "rbm.set.build",
+          "command": "rbm.set.colcon",
           "when": "rbm.installed"
+        },
+        {
+          "command": "rbm.set.catkin",
+          "when": "rbm.workspace"
         },
         {
           "command": "rbm.set.wsl",

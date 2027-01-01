@@ -13,6 +13,8 @@
 #   RBM_FAKE_HEALTH  what its health check came to: healthy, starting or
 #                    unhealthy; none where the variable is not set
 #   RBM_FAKE_BUILT   set to 0 for a workspace that is not built
+#   RBM_FAKE_MACHINE set to 1 for a shell that reads the defaults of colcon
+#                    from the file of the machine, which only --global writes
 #   RBM_FAKE_UNSETTLED  set to 1 for an apply after which a service did not stay up
 #   RBM_FAKE_FAIL    the verbs that are refused
 #
@@ -217,11 +219,45 @@ JSON
 JSON
     exit 101
     ;;
-  "set build")
-    # What the defaults of colcon build say now, as rbm prints them.
-    echo "$HOME/.colcon/defaults.yaml"
-    echo "  --symlink-install: true"
-    echo "  --parallel-workers: 4"
+  "set colcon")
+    # What the defaults of colcon build say now, as rbm prints it: the file, then each option as it would be typed to set it.
+    if [ "${RBM_FAKE_MACHINE:-}" = 1 ]; then
+      echo "/etc/colcon/defaults.yaml"
+    else
+      echo "$HOME/.colcon/defaults.yaml"
+    fi
+    echo "  --symlink-install"
+    echo "  --parallel-workers 4"
+    echo "  --event-handlers console_direct+ console_cohesion-"
+    echo "  --option cmake-clean-cache on"
+    ;;
+  "set colcon --"*)
+    # A shell pointed at the file of the machine: the user's own is refused, as rbm does, and only --global writes.
+    if [ "${RBM_FAKE_MACHINE:-}" = 1 ] && [ "$3" != "--global" ]; then
+      echo "error: this shell reads the defaults of the machine from /etc/colcon/defaults.yaml" >&2
+      echo "help: run ${tick}rbm set colcon --global${tick}, or point COLCON_DEFAULTS_FILE at a file of your own" >&2
+      exit 101
+    fi
+    echo "the fake rbm did: $*"
+    ;;
+  "set catkin")
+    # What the configuration of catkin says now, as rbm prints it; nothing where catkin has not initialized the workspace.
+    if [ -d "$PWD/.catkin_tools" ]; then
+      echo "$PWD/.catkin_tools/profiles/default/config.yaml"
+      echo "  --install"
+      echo "  --cmake-args -DCMAKE_BUILD_TYPE=Release"
+    else
+      echo "no configuration of catkin in $PWD"
+    fi
+    ;;
+  "build" | "build "*)
+    # The tool follows the workspace, as in rbm: catkin where catkin_tools initialized it, colcon anywhere else.
+    echo "Building ${2:-every package} in $PWD" >&2
+    if [ -d "$PWD/.catkin_tools" ]; then
+      echo "the fake rbm did: catkin build --no-deps ${2:-}"
+    else
+      echo "the fake rbm did: colcon build --packages-select ${2:-}"
+    fi
     ;;
   "logs "* | "--help" | "status")
     if [ "$1" = "logs" ]; then
@@ -248,7 +284,7 @@ JSON
     fi
     echo "the fake rbm did: $*"
     ;;
-  "install" | "uninstall" | "prune" | "enable "* | "disable "* | "init" | "init "* | "submodule "* | "add "* | "set "* | "build")
+  "install" | "uninstall" | "prune" | "enable "* | "disable "* | "init" | "init "* | "submodule "* | "add "* | "set "*)
     echo "the fake rbm did: $*"
     ;;
   *)

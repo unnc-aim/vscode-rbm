@@ -4,16 +4,19 @@
   "editor.formatOnSave": true,
   "eslint.useFlatConfig": true,
   // `btnfre` is the run of escape letters in a character class of the grammar,
-  // `keypath` a scope name of TextMate, and `nhealthcheck` the line break
-  // before `healthcheck` in a string of the tests. Most of the lowercase ones
-  // are names in the `.gitignore` of node, which lists every tool around.
+  // `keypath` a scope name of TextMate, `DCMAKE` a variable of CMake given with
+  // `-D`, and `nhealthcheck` the line break before `healthcheck` in a string of
+  // the tests. Most of the lowercase ones are names in the `.gitignore` of
+  // node, which lists every tool around.
   "cSpell.words": [
     "Anson",
     "askpass",
     "btnfre",
+    "buildlist",
     "colcon",
     "cyclonedds",
     "dbaeumer",
+    "DCMAKE",
     "debugadapter",
     "debugprotocol",
     "dotenv",
@@ -41,10 +44,12 @@
     "plists",
     "rcutils",
     "remoteexthost",
+    "rosrun",
     "rostopic",
     "RTPRIO",
     "RTTIME",
     "shellcheck",
+    "skiplist",
     "softprops",
     "stylelintcache",
     "sveltekit",

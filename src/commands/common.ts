@@ -69,6 +69,16 @@ export function named(args: unknown[], at: number): string | undefined {
   return typeof args[at] === "string" && args[at] !== "" ? args[at] : undefined;
 }
 
+/** The name of a directory, as a command says it. */
+export function called(directory: string): string {
+  return (
+    directory
+      .split("/")
+      .filter((part) => part !== "")
+      .at(-1) ?? "/"
+  );
+}
+
 /** Whether rbm may run: the workspace is trusted, and rbm is on this machine. */
 export function ready(binary: () => Rbm | null): Rbm | null {
   if (!vscode.workspace.isTrusted) {

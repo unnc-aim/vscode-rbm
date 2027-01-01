@@ -12,10 +12,10 @@ import { Targets } from "./commands/common.ts";
 import { Doctor } from "./commands/doctor.ts";
 import { Environment } from "./commands/environment.ts";
 import { Init } from "./commands/init.ts";
+import { BuildDefaults } from "./commands/defaults.ts";
 import { ServiceCommands } from "./commands/service.ts";
 import { ServiceSettings } from "./commands/settings.ts";
 import { Settings } from "./commands/set.ts";
-import { BuildDefaults } from "./commands/set-build.ts";
 import { Wsl } from "./commands/set-wsl.ts";
 import { Submodules } from "./commands/submodule.ts";
 import type { Tools } from "./commands/tools.ts";
@@ -103,7 +103,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const serviceSettings = new ServiceSettings(tree);
   const init = new Init(tools);
   const settings = new Settings(tools);
-  const buildDefaults = new BuildDefaults(tools);
+  const buildDefaults = new BuildDefaults(tools, targets);
   const wsl = new Wsl(tools);
   const doctor = new Doctor(tools, targets);
   const panel = new Window(tools, status, binary);
@@ -208,7 +208,8 @@ export function activate(context: vscode.ExtensionContext): void {
       submodules.unregisterHere,
     ),
     vscode.commands.registerCommand("rbm.set", settings.set),
-    vscode.commands.registerCommand("rbm.set.build", buildDefaults.set),
+    vscode.commands.registerCommand("rbm.set.colcon", buildDefaults.colcon),
+    vscode.commands.registerCommand("rbm.set.catkin", buildDefaults.catkin),
     vscode.commands.registerCommand("rbm.set.wsl", wsl.turnOn),
     vscode.commands.registerCommand("rbm.doctor", doctor.check, doctor),
     vscode.commands.registerCommand("rbm.upgrade", panel.upgrade),

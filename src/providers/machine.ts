@@ -22,7 +22,7 @@ const FRESH = 10_000;
 export class Machine {
   private readonly cache = new Map<string, { at: number; value: string[] }>();
 
-  /** The scripts a shell could source for the workspace of `config`: those of ROS, then those it built. */
+  /** The scripts a shell could source for the workspace of `config`: those of ROS, then those it built, by colcon or by catkin. */
   async scripts(config: vscode.Uri): Promise<string[]> {
     const directory = config.with({ path: directoryPath(config.path) });
     const ros = await this.ros();
@@ -31,6 +31,7 @@ export class Machine {
       "install/setup",
       "install/local_setup",
       "log/latest_setup",
+      "devel/setup",
     ]) {
       for (const shell of ["bash", "zsh", "sh", "fish"]) {
         if (

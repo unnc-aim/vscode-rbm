@@ -2318,8 +2318,8 @@ unit.
       (one) =>
         one.kind === "warning" &&
         one.message ===
-          `${ROOT}/ws is not built: its packages are found in what colcon installs. Build it now?` &&
-        show(one.words) === show(["Build with colcon"]),
+          `${ROOT}/ws is not built: its packages are found in what a build installs. Build it now?` &&
+        show(one.words) === show(["Build"]),
     ) &&
       made.some(
         (c) => c[1] === "build" && c[2] === "" && c[0] === `${ROOT}/ws`,
@@ -2459,17 +2459,17 @@ unit.
   );
   script.inputs.push("8");
   count = calls().length;
-  await commands.get("rbm.set.build")();
+  await commands.get("rbm.set.colcon")();
   made = calls().slice(count);
   const option = script.prompts.find(
     (one) => one.placeHolder === "Which default of colcon build?",
   );
   const workers = script.prompts.find(
-    (one) => one.input === "rbm set build: --parallel-workers",
+    (one) => one.input === "rbm set colcon: --parallel-workers",
   );
   check(
-    "rbm set build offers the options, reads what the defaults say now, and writes what is typed, without root",
-    option?.pick === "rbm set build" &&
+    "rbm set colcon offers its options, those set by --option included, reads what the defaults say now, and writes what is typed, without root",
+    option?.pick === "rbm set colcon" &&
       show(option?.items) ===
         show([
           "$(link) --symlink-install",
@@ -2477,24 +2477,30 @@ unit.
           "$(debug-continue) --continue-on-error",
           "$(run-all) --executor",
           "$(layers) --parallel-workers",
+          "$(output) --event-handlers",
           "$(tools) --cmake-args",
           "$(target) --cmake-target",
+          "$(tools) --option cmake-clean-cache",
+          "$(add) --option NAME VALUE",
         ]) &&
-      made.some((c) => c[1] === "set build" && c[0] === homedir()) &&
+      option?.descriptions?.[8] === "on" &&
+      made.some((c) => c[1] === "set colcon" && c[0] === homedir()) &&
       made.some(
         (c) =>
-          c[1] === "set build --parallel-workers 8" &&
+          c[1] === "set colcon --parallel-workers 8" &&
           c[0] === homedir() &&
           c[2] === "",
       ) &&
       workers?.value === "4" &&
       workers?.prompt ===
         "The most packages built at once, 0 for no limit; empty takes the option out of the defaults" &&
+      script.progress.at(-1) === "rbm set colcon --parallel-workers 8" &&
       script.prompts.at(-1).kind === "info" &&
       script.prompts.at(-1).message ===
         "Wrote --parallel-workers 8 into the defaults of colcon build",
     show([
       option?.items,
+      option?.descriptions,
       workers,
       made.map((c) => c.slice(0, 3)),
       script.prompts.at(-1),
@@ -2504,8 +2510,10 @@ unit.
     list.find((one) => one.label === "$(link) --symlink-install"),
   );
   script.picks.push((list) => list.find((one) => one.label === "off"));
-  await commands.get("rbm.set.build")();
-  const onOff = script.prompts.find((one) => one.placeHolder === "On or off?");
+  await commands.get("rbm.set.colcon")();
+  const onOff = script.prompts
+    .filter((one) => one.placeHolder === "On or off?")
+    .at(-1);
   check(
     "a switch is picked on or off, with what it is now marked; off takes it out of the defaults",
     show(onOff?.items) === show(["on", "off"]) &&
@@ -2514,11 +2522,292 @@ unit.
           "write the option into the defaults, as it is",
           "take the option out of them",
         ]) &&
-      calls().some((c) => c[1] === "set build --symlink-install OFF") &&
+      calls().some((c) => c[1] === "set colcon --symlink-install off") &&
       script.prompts.at(-1).message ===
         "Took --symlink-install out of the defaults of colcon build",
     show([onOff, script.prompts.at(-1)]),
   );
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(run-all) --executor"),
+  );
+  script.picks.push((list) => list.find((one) => one.label === "sequential"));
+  await commands.get("rbm.set.colcon")();
+  const executor = script.prompts.find(
+    (one) => one.placeHolder === "How does colcon build?",
+  );
+  check(
+    "the executor is picked from the words it takes, with off; off is marked as it is where nothing is set",
+    show(executor?.items) === show(["parallel", "sequential", "off"]) &&
+      show(executor?.descriptions) ===
+        show([
+          "the default of colcon: every package that can be built at once",
+          "one package at a time",
+          "take the option out of them, as it is",
+        ]) &&
+      calls().some((c) => c[1] === "set colcon --executor sequential") &&
+      script.prompts.at(-1).message ===
+        "Wrote --executor sequential into the defaults of colcon build",
+    show([executor, script.prompts.at(-1)]),
+  );
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(output) --event-handlers"),
+  );
+  script.inputs.push("console_direct+ console_stdout-");
+  await commands.get("rbm.set.colcon")();
+  const handlers = script.prompts.find(
+    (one) => one.input === "rbm set colcon: --event-handlers",
+  );
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(tools) --cmake-args"),
+  );
+  script.inputs.push("-DA=1 -DB=2");
+  await commands.get("rbm.set.colcon")();
+  check(
+    "the event handlers go one a word to rbm, from what is set; a line of arguments goes as one word, quoted in the notification",
+    handlers?.value === "console_direct+ console_cohesion-" &&
+      calls().some(
+        (c) =>
+          c[1] ===
+          "set colcon --event-handlers console_direct+ console_stdout-",
+      ) &&
+      calls().some((c) => c[1] === "set colcon --cmake-args -DA=1 -DB=2") &&
+      script.progress.slice(-2).join(" | ") ===
+        "rbm set colcon --event-handlers console_direct+ console_stdout- | rbm set colcon --cmake-args '-DA=1 -DB=2'",
+    show([
+      handlers,
+      calls()
+        .slice(-4)
+        .map((c) => c.slice(0, 3)),
+      script.progress.slice(-2),
+    ]),
+  );
+  // Another option: one that is set is picked by its name; a new one is named first.
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(tools) --option cmake-clean-cache"),
+  );
+  script.inputs.push("");
+  await commands.get("rbm.set.colcon")();
+  const known = script.prompts.find(
+    (one) => one.input === "rbm set colcon: --option cmake-clean-cache",
+  );
+  const took = script.prompts.at(-1)?.message;
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(add) --option NAME VALUE"),
+  );
+  script.inputs.push("packages-select", "a b");
+  await commands.get("rbm.set.colcon")();
+  const named = script.prompts.filter(
+    (one) => one.input === "rbm set colcon: --option",
+  );
+  check(
+    "another option of colcon goes in by its name and its value; one that is set is changed without naming it again, and nothing typed takes it out",
+    known?.value === "on" &&
+      took ===
+        "Took --option cmake-clean-cache out of the defaults of colcon build" &&
+      show(named.map((one) => one.prompt)) ===
+        show([
+          "The name the option has in the file of defaults, without dashes",
+          "The value, in the shape colcon reads for it; empty takes the option out of the defaults",
+        ]) &&
+      show(named.map((one) => one.value)) === show(["", ""]) &&
+      calls().some((c) => c[1] === "set colcon --option packages-select a b") &&
+      script.prompts.at(-1).message ===
+        "Wrote --option packages-select a b into the defaults of colcon build",
+    show([
+      known,
+      named,
+      calls()
+        .slice(-3)
+        .map((c) => c.slice(0, 3)),
+      script.prompts.slice(-2),
+    ]),
+  );
+  // A shell pointed at the file of the machine: only --global writes it, offered as that and run with root.
+  process.env.RBM_FAKE_MACHINE = "1";
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(link) --symlink-install"),
+  );
+  script.picks.push((list) => list.find((one) => one.label === "on"));
+  script.buttons.push((words) => words[0]);
+  count = calls().length;
+  await commands.get("rbm.set.colcon")();
+  delete process.env.RBM_FAKE_MACHINE;
+  made = calls().slice(count);
+  check(
+    "where this shell reads the defaults of the machine, writing is offered for the whole machine and runs with root",
+    script.prompts.some(
+      (one) =>
+        one.kind === "warning" &&
+        one.message ===
+          "rbm set colcon did not do: error: this shell reads the defaults of the machine from /etc/colcon/defaults.yaml" &&
+        show(one.words) === show(["For the whole machine"]),
+    ) &&
+      made.some(
+        (c) => c[1] === "set colcon --symlink-install on" && c[2] === "",
+      ) &&
+      made.some(
+        (c) =>
+          c[1] === "set colcon --global --symlink-install on" &&
+          c[2].includes("askpass"),
+      ) &&
+      script.prompts.at(-1).message ===
+        "Wrote --symlink-install into the defaults of colcon build of the whole machine",
+    show([made.map((c) => c.slice(0, 3)), script.prompts.slice(-2)]),
+  );
+
+  // The configuration of catkin build of one workspace: said first where catkin has not initialized it yet.
+  fs.rmSync(`${ROOT}/legacy`, { recursive: true, force: true });
+  fs.mkdirSync(`${ROOT}/legacy`);
+  fs.writeFileSync(
+    `${ROOT}/legacy/rbm.toml`,
+    '[[services]]\nname = "legacy"\ncommand = "rosrun legacy legacy"\n',
+  );
+  const legacy = Uri.file(`${ROOT}/legacy`);
+  script.buttons.push(() => undefined);
+  count = calls().length;
+  await commands.get("rbm.set.catkin")(legacy.toString());
+  made = calls().slice(count);
+  check(
+    "where catkin has not initialized the workspace, rbm set catkin says what writing its configuration does, and stops unless told to go on",
+    script.prompts.at(-1).kind === "warning" &&
+      script.prompts.at(-1).message ===
+        "legacy is not a catkin workspace yet: writing its configuration makes catkin initialize it, and from then on rbm builds it with catkin, not with colcon. Continue?" &&
+      show(script.prompts.at(-1).words) === show(["Continue"]) &&
+      made.length === 0,
+    show([script.prompts.at(-1), made.map((c) => c.slice(0, 3))]),
+  );
+  script.buttons.push((words) => words[0]);
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(layers) --jobs"),
+  );
+  script.inputs.push("4");
+  count = calls().length;
+  await commands.get("rbm.set.catkin")(legacy.toString());
+  made = calls().slice(count);
+  const catkinList = script.prompts.find(
+    (one) => one.placeHolder === "Which setting of catkin build?",
+  );
+  const jobs = script.prompts.find(
+    (one) => one.input === "rbm set catkin: --jobs",
+  );
+  check(
+    "gone on with, the settings of the workspace are offered, its configuration read first, and what is typed written in the workspace",
+    catkinList?.pick === "rbm set catkin" &&
+      show(catkinList?.items) ===
+        show([
+          "$(package) --install",
+          "$(split-horizontal) --isolate-install",
+          "$(layers) --jobs",
+          "$(checklist) --buildlist",
+          "$(exclude) --skiplist",
+          "$(tools) --cmake-args",
+          "$(tools) --make-args",
+          "$(wrench) --catkin-make-args",
+          "$(add) --option KEY VALUE",
+        ]) &&
+      made.some((c) => c[1] === "set catkin" && c[0] === `${ROOT}/legacy`) &&
+      made.some(
+        (c) =>
+          c[1] === "set catkin --jobs 4" &&
+          c[0] === `${ROOT}/legacy` &&
+          c[2] === "",
+      ) &&
+      jobs?.value === "" &&
+      script.prompts.at(-1).message ===
+        "Wrote --jobs 4 into the configuration of catkin build",
+    show([
+      catkinList,
+      jobs,
+      made.map((c) => c.slice(0, 3)),
+      script.prompts.at(-1),
+    ]),
+  );
+  // Once catkin keeps the workspace, nothing is asked before the list, and what is set starts the questions.
+  fs.mkdirSync(`${ROOT}/legacy/.catkin_tools`);
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(tools) --cmake-args"),
+  );
+  script.inputs.push("");
+  await commands.get("rbm.set.catkin")(legacy.toString());
+  const cmake = script.prompts.find(
+    (one) => one.input === "rbm set catkin: --cmake-args",
+  );
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(package) --install"),
+  );
+  script.picks.push((list) => list.find((one) => one.label === "off"));
+  await commands.get("rbm.set.catkin")(legacy.toString());
+  const install = script.prompts
+    .slice(-4)
+    .find((one) => one.placeHolder === "On or off?");
+  check(
+    "a workspace catkin keeps is asked nothing before its settings; what is set starts the questions, and off is what catkin starts with",
+    cmake?.value === "-DCMAKE_BUILD_TYPE=Release" &&
+      // The first command left an input and its info; the second two picks and its info.
+      script.prompts.at(-4).message ===
+        "Set --cmake-args back to what catkin starts with" &&
+      show(install?.descriptions) ===
+        show([
+          "write the setting into the configuration of catkin, as it is",
+          "back to what catkin starts with",
+        ]) &&
+      calls().some((c) => c[1] === "set catkin --cmake-args off") &&
+      calls().some((c) => c[1] === "set catkin --install off") &&
+      script.prompts.at(-1).message ===
+        "Set --install back to what catkin starts with",
+    show([cmake, install, script.prompts.slice(-5)]),
+  );
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(checklist) --buildlist"),
+  );
+  script.inputs.push("demo other");
+  script.picks.push((list) =>
+    list.find((one) => one.label === "$(add) --option KEY VALUE"),
+  );
+  script.inputs.push("devel_layout", "merged");
+  count = calls().length;
+  await commands.get("rbm.set.catkin")(legacy.toString());
+  await commands.get("rbm.set.catkin")(legacy.toString());
+  made = calls().slice(count);
+  check(
+    "the packages of a list go one a word to rbm, and any other key of the configuration by its name",
+    made.some((c) => c[1] === "set catkin --buildlist demo other") &&
+      made.some((c) => c[1] === "set catkin --option devel_layout merged") &&
+      script.prompts.at(-1).message ===
+        "Wrote --option devel_layout merged into the configuration of catkin build",
+    show([made.map((c) => c.slice(0, 3)), script.prompts.slice(-3)]),
+  );
+  // Without a place, the workspace is picked, as everywhere else.
+  const editing = active.editor;
+  active.editor = undefined;
+  script.picks.push((list) => list.find((one) => one.label === "ws"));
+  script.buttons.push(() => undefined);
+  count = calls().length;
+  await commands.get("rbm.set.catkin")();
+  active.editor = editing;
+  made = calls().slice(count);
+  check(
+    "rbm set catkin without a place asks which workspace, then says what it will do there",
+    script.prompts.at(-2).pick === "RBM: workspace" &&
+      script.prompts.at(-1).kind === "warning" &&
+      script.prompts
+        .at(-1)
+        .message.startsWith("ws is not a catkin workspace yet:") &&
+      made.length === 0,
+    show([script.prompts.slice(-2), made.map((c) => c.slice(0, 3))]),
+  );
+  // The build of a workspace is rbm build, which takes the tool from the workspace itself.
+  count = calls().length;
+  await commands.get("rbm.services.build")(legacy.toString());
+  made = calls().slice(count);
+  check(
+    "a workspace catkin keeps is built with the same rbm build",
+    made.some((c) => c[1] === "build" && c[0] === `${ROOT}/legacy`) &&
+      script.progress.at(-1) === "rbm build in legacy" &&
+      script.prompts.at(-1).message === "Built the workspace",
+    show([made.map((c) => c.slice(0, 3)), script.progress.slice(-1)]),
+  );
+  fs.rmSync(`${ROOT}/legacy`, { recursive: true, force: true });
 
   // systemd on in WSL, and the CLI upgraded: asked first, then run with root.
   script.buttons.push(() => undefined);

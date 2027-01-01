@@ -109,7 +109,7 @@ export class Lenses implements vscode.CodeLensProvider {
           "$(tools) Build",
           "rbm.services.build",
           [],
-          "rbm build: build the workspace with colcon",
+          "rbm build: build the workspace, with colcon or with catkin as the workspace keeps it",
         ),
         lens(
           0,

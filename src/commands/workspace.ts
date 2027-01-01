@@ -5,19 +5,9 @@
 
 import * as vscode from "vscode";
 import { type Outcome, refusal } from "../cli/run.ts";
-import { named, report, ready, saved } from "./common.ts";
+import { called, named, report, ready, saved } from "./common.ts";
 import type { Targets } from "./common.ts";
 import type { Tools } from "./tools.ts";
-
-/** The name of a directory, as a command says it. */
-function called(directory: string): string {
-  return (
-    directory
-      .split("/")
-      .filter((part) => part !== "")
-      .at(-1) ?? "/"
-  );
-}
 
 export class WorkspaceCommands {
   constructor(
