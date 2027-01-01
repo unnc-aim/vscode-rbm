@@ -1,5 +1,7 @@
 {
+  // The types are named: TypeScript 6, as VS Code brings it to the editor, includes no package of @types unless it is named.
   "compilerOptions": {
+    "types": ["node", "vscode"],
     "module": "esnext",
     "moduleResolution": "bundler",
     "target": "es2022",
