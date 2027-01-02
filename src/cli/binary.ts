@@ -11,6 +11,7 @@ import * as vscode from "vscode";
 
 export interface Rbm {
   path: string;
+  /** The version as `rbm --version` says it after its name: `0.1.2`. */
   version: string;
   /** Whether `status` takes `--json`, as this extension reads it. */
   json: boolean;
@@ -65,11 +66,10 @@ async function find(setting: string): Promise<Rbm | null> {
     : [...directories, ...PLACES].map((place) => `${expanded(place)}/${name}`);
   for (const candidate of candidates) {
     if (!(await executable(candidate))) continue;
-    const version = (await says(candidate, ["--version"]))
-      ?.trim()
-      .split("\n")[0];
+    const said = (await says(candidate, ["--version"]))?.trim().split("\n")[0];
+    const version = said?.match(/^rbm (.+)$/)?.[1];
     // Something of the name that does not answer as rbm is not it.
-    if (!version?.startsWith("rbm")) continue;
+    if (!version) continue;
     const json = ((await says(candidate, ["status", "--help"])) ?? "").includes(
       "--json",
     );

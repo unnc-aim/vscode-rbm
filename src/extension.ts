@@ -106,7 +106,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const buildDefaults = new BuildDefaults(tools, targets);
   const wsl = new Wsl(tools);
   const doctor = new Doctor(tools, targets);
-  const panel = new Window(tools, status, binary);
+  const panel = new Window(tools, status, binary, context.globalState);
   const outline = new OutlineView();
 
   /** Asks what the services are doing, as often as is worth it now. */
@@ -134,12 +134,13 @@ export function activate(context: vscode.ExtensionContext): void {
       oldOf(binary.current),
     );
 
-  /** rbm found on this machine, or not: the window says which. */
+  /** rbm found on this machine, or not: the window says which, and asks rbm whether a release is newer. */
   const settled = (found: Rbm | null): void => {
     lenses.refresh();
     say("rbm.installed", found !== null);
     tree.redraw();
     counted();
+    if (found) void panel.lookForNewer();
   };
 
   context.subscriptions.push(
@@ -243,6 +244,9 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.workspace.onDidChangeConfiguration((change) => {
       if (change.affectsConfiguration("rbm.binaryPath")) void binary.refresh();
+      // Switched on: looked for a newer release now.
+      if (change.affectsConfiguration("rbm.upgrade.check"))
+        void panel.lookForNewer();
       if (
         change.affectsConfiguration("rbm.refreshIntervalSeconds") ||
         change.affectsConfiguration("rbm.statusBar.enabled")

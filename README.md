@@ -91,6 +91,10 @@ The commands that touch systemd need root. rbm elevates itself; the extension as
 
 In a workspace that is not trusted, no `rbm` command runs, as it would change system services. The file can be edited, completed and formatted all the same.
 
+## A newer release of rbm
+
+As rbm is found on this machine, the extension asks `rbm upgrade --dry-run` whether a release is newer than the one installed, by the index and the mirror the upgrade itself goes by. Where one is, a notification offers **Upgrade**, which is `rbm upgrade`, or **Later**; a release put off is offered again a day later. Nothing is said where the rbm is the latest, where it did not come from the installer of rbm, or where the index cannot be reached; the RBM output has what rbm answered. `rbm.upgrade.check` switches the check off.
+
 ## Settings
 
 | Setting                      | Default | Meaning                                                                                                                                                                                                                   |
@@ -104,6 +108,7 @@ In a workspace that is not trusted, no `rbm` command runs, as it would change sy
 | `rbm.saveBeforeRun`          | `true`  | Save an edited `rbm.toml` before a command started from it runs.                                                                                                                                                          |
 | `rbm.password.cacheMinutes`  | `5`     | How long a sudo password stays in the memory of this window. 0 asks every time.                                                                                                                                           |
 | `rbm.logs.lines`             | `100`   | How many lines of the past a service's logs start with.                                                                                                                                                                   |
+| `rbm.upgrade.check`          | `true`  | Ask rbm, as it is found on this machine, whether a release is newer, and offer to upgrade to it.                                                                                                                          |
 
 ## Development
 

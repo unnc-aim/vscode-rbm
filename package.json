@@ -122,6 +122,11 @@
           "default": 100,
           "minimum": 0,
           "description": "How many lines of the past a service's logs start with."
+        },
+        "rbm.upgrade.check": {
+          "type": "boolean",
+          "default": true,
+          "description": "When rbm is found on this machine, ask rbm whether a release is newer than the one installed, and offer to upgrade to it. A release put off is offered again a day later."
         }
       }
     },

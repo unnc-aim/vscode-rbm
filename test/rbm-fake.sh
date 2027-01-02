@@ -17,6 +17,9 @@
 #                    from the file of the machine, which only --global writes
 #   RBM_FAKE_UNSETTLED  set to 1 for an apply after which a service did not stay up
 #   RBM_FAKE_FAIL    the verbs that are refused
+#   RBM_FAKE_LATEST  the release newer than the one that runs, which a dry run
+#                    of an upgrade plans; `package` for a rbm that did not come
+#                    from the installer, which says so and does not tell
 #
 # The harness writes a copy of this file for each of the two, with __CALLS__
 # replaced by the path of the log.
@@ -271,6 +274,23 @@ JSON
     else
       echo "the fake rbm says: $*"
     fi
+    ;;
+  "upgrade --dry-run")
+    # What rbm says of a dry run, which needs no root: RBM_FAKE_LATEST planned, or nothing to upgrade.
+    if [ "$old" = 1 ]; then
+      echo "error: unrecognized subcommand 'upgrade'" >&2
+      exit 101
+    fi
+    echo "    Checking rbm 0.1.2 against the latest release" >&2
+    case "${RBM_FAKE_LATEST:-}" in
+      "") echo "note: nothing to upgrade: rbm 0.1.2 is the latest release" >&2 ;;
+      package)
+        echo "error: $0 is not where the installer of rbm puts it" >&2
+        echo "help: upgrade it as it was installed: by its package manager, or by running install.sh again" >&2
+        exit 101
+        ;;
+      *) echo "    Planned    update of rbm 0.1.2 to $RBM_FAKE_LATEST at /usr/local/bin/rbm" >&2 ;;
+    esac
     ;;
   "apply" | "upgrade" | "set wsl")
     root || exit $?

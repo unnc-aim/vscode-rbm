@@ -5,7 +5,7 @@ import { lineOf, nameOf, shellWord } from "../../cli/line.ts";
 /** rbm as it was found: `version` and `json` are not read here. */
 const rbm = (path: string) => ({
   path,
-  version: "rbm 0.1.2",
+  version: "0.1.2",
   json: true,
 });
 

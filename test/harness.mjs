@@ -69,12 +69,12 @@ command = "ros2 run b b"
 );
 fs.writeFileSync(LOG, "");
 process.env.RBM_FAKE_LOG = LOG;
-// The stand-in for rbm, and one without --json: where each writes what it was called with.
+// The stand-in for rbm, one without --json, and the first under another path, to have it looked for again: where each writes what it was called with.
 fs.mkdirSync(`${ROOT}/bin`);
 const fake = fs
   .readFileSync(path.join(HERE, "rbm-fake.sh"), "utf8")
   .replaceAll("__CALLS__", LOG);
-for (const name of ["rbm", "rbm-old"])
+for (const name of ["rbm", "rbm-old", "rbm-again"])
   fs.writeFileSync(`${ROOT}/bin/${name}`, fake, { mode: 0o755 });
 
 // --- the stand-in for the module `vscode`
@@ -337,8 +337,9 @@ const configurationOf = (section) => ({
         : fallback;
   },
   update(key, value) {
-    overrides[section ? `${section}.${key}` : key] = value;
-    configuration.fire(section ?? "");
+    const full = section ? `${section}.${key}` : key;
+    overrides[full] = value;
+    configuration.fire(full);
   },
   has(key) {
     return (section ? `${section}.${key}` : key) in defaults;
@@ -506,10 +507,13 @@ const workspace = {
   onDidSaveTextDocument: saved.event,
   onDidChangeWorkspaceFolders: foldersChanged.event,
   onDidChangeConfiguration(listener) {
-    return configuration.event((section) =>
+    return configuration.event((changed) =>
       listener({
+        // True for the key that changed, for the section above it and for the keys below it, as VS Code says it.
         affectsConfiguration: (key) =>
-          section === "" || key === section || key.startsWith(`${section}.`),
+          key === changed ||
+          key.startsWith(`${changed}.`) ||
+          changed.startsWith(`${key}.`),
       }),
     );
   },
@@ -529,6 +533,18 @@ const script = {
   buttons: [],
   prompts: [],
   progress: [],
+};
+const channels = {};
+// What this machine remembers from one window to the next, as the extension writes it; `data` is for a check to read, and to wind back.
+const memory = {
+  data: {},
+  get(key, fallback) {
+    return key in this.data ? this.data[key] : fallback;
+  },
+  async update(key, value) {
+    if (value === undefined) delete this.data[key];
+    else this.data[key] = value;
+  },
 };
 const picks = (items, options) => {
   script.prompts.push({
@@ -627,28 +643,33 @@ const window = {
     bars.push(item);
     return item;
   },
-  createOutputChannel: (name) => ({
-    name,
-    lines: [],
-    info(l) {
-      this.lines.push(`info ${l}`);
-    },
-    warn(l) {
-      this.lines.push(`warn ${l}`);
-    },
-    error(l) {
-      this.lines.push(`error ${l}`);
-    },
-    debug(l) {
-      this.lines.push(`debug ${l}`);
-    },
-    trace(l) {
-      this.lines.push(`trace ${l}`);
-    },
-    show() {},
-    replace() {},
-    dispose() {},
-  }),
+  // The output channels, by name, for a check to read what was said.
+  createOutputChannel: (name) => {
+    const channel = {
+      name,
+      lines: [],
+      info(l) {
+        this.lines.push(`info ${l}`);
+      },
+      warn(l) {
+        this.lines.push(`warn ${l}`);
+      },
+      error(l) {
+        this.lines.push(`error ${l}`);
+      },
+      debug(l) {
+        this.lines.push(`debug ${l}`);
+      },
+      trace(l) {
+        this.lines.push(`trace ${l}`);
+      },
+      show() {},
+      replace() {},
+      dispose() {},
+    };
+    channels[name] = channel;
+    return channel;
+  },
   async showTextDocument(document, options) {
     const range = options?.selection ?? new Range(0, 0, 0, 0);
     active.editor = {
@@ -880,7 +901,7 @@ try {
   extension.activate({
     subscriptions,
     extensionPath: REPO,
-    globalState: {},
+    globalState: memory,
     workspaceState: {},
     secrets: {},
   });
@@ -932,6 +953,15 @@ try {
     await until(() => context["rbm.checked"] === true),
   );
   check("rbm.installed is said", context["rbm.installed"] === true);
+  check(
+    "a newer release is looked for as rbm is found, by a dry run of the upgrade, and nothing is said where there is none",
+    (await until(() =>
+      channels.RBM.lines.some((one) =>
+        one.endsWith("nothing to upgrade: rbm 0.1.2 is the latest release"),
+      ),
+    )) && script.prompts.length === 0,
+    show([channels.RBM.lines, script.prompts]),
+  );
   check(
     "the language is registered for every provider",
     [
@@ -2859,6 +2889,114 @@ unit.
       script.prompts.at(-1).message === "Upgraded rbm",
     show([made.map((c) => c.slice(0, 3)), script.prompts.at(-1)]),
   );
+
+  // A newer release: asked of rbm by a dry run of the upgrade, offered once and put off for a day. rbm under another path has it looked for again.
+  const dryRuns = () =>
+    calls().filter((c) => c[1] === "upgrade --dry-run").length;
+  const offers = () =>
+    script.prompts.filter((one) =>
+      one.message?.includes("is the latest release."),
+    );
+  const logged = (words) =>
+    channels.RBM.lines.some((one) => one.includes(words));
+  script.inputs.length = 0;
+  process.env.RBM_FAKE_LATEST = "0.1.3";
+  script.buttons.push(() => undefined);
+  let dry = dryRuns();
+  workspace
+    .getConfiguration("rbm")
+    .update("binaryPath", `${ROOT}/bin/rbm-again`);
+  check(
+    "where a release is newer than the rbm of this machine, the upgrade is offered",
+    (await until(() => offers().length === 1)) &&
+      offers()[0].kind === "info" &&
+      offers()[0].message ===
+        "rbm 0.1.2 is installed on this machine; 0.1.3 is the latest release." &&
+      show(offers()[0].words) === show(["Upgrade", "Later"]) &&
+      dryRuns() === dry + 1 &&
+      memory.data["upgrade.putOff"]?.release === "0.1.3",
+    show([offers(), memory.data, calls().filter((c) => c[1] === "upgrade")]),
+  );
+  dry = dryRuns();
+  workspace.getConfiguration("rbm").update("binaryPath", `${ROOT}/bin/rbm`);
+  check(
+    "put off, the release is not offered again the same day",
+    (await until(() => dryRuns() === dry + 1)) &&
+      (await until(() => logged("was put off"))) &&
+      offers().length === 1,
+    show([
+      offers().length,
+      channels.RBM.lines.filter((one) => one.includes("put off")),
+    ]),
+  );
+  // A day has passed; the password is typed again, whatever is still kept.
+  memory.data["upgrade.putOff"].at -= 2 * 24 * 60 * 60_000;
+  script.inputs.push("right");
+  script.buttons.push((words) => words[0]);
+  dry = dryRuns();
+  count = calls().length;
+  workspace
+    .getConfiguration("rbm")
+    .update("binaryPath", `${ROOT}/bin/rbm-again`);
+  check(
+    "a day later it is offered again, and Upgrade runs rbm upgrade as from the palette",
+    (await until(() => dryRuns() === dry + 1)) &&
+      (await until(() => script.prompts.at(-1)?.message === "Upgraded rbm")) &&
+      offers().length === 2 &&
+      calls()
+        .slice(count)
+        .some((c) => c[1] === "upgrade" && c[2] === "askpass password") &&
+      !("upgrade.putOff" in memory.data),
+    show([
+      offers().length,
+      calls()
+        .slice(count)
+        .map((c) => c.slice(0, 3)),
+      script.prompts.slice(-2),
+      memory.data,
+    ]),
+  );
+  script.inputs.length = 0;
+  // A rbm that did not come from the installer cannot tell: nothing is offered, and the log says why.
+  process.env.RBM_FAKE_LATEST = "package";
+  dry = dryRuns();
+  workspace.getConfiguration("rbm").update("binaryPath", `${ROOT}/bin/rbm`);
+  check(
+    "a rbm that did not come from the installer is offered nothing, and the log says why",
+    (await until(() => dryRuns() === dry + 1)) &&
+      (await until(() => logged("did not tell"))) &&
+      offers().length === 2 &&
+      channels.RBM.lines.some((one) =>
+        one.includes("is not where the installer"),
+      ),
+    show(channels.RBM.lines.filter((one) => one.includes("dry-run"))),
+  );
+  // Switched off: rbm is not asked.
+  workspace.getConfiguration("rbm.upgrade").update("check", false);
+  dry = dryRuns();
+  count = calls().length;
+  workspace
+    .getConfiguration("rbm")
+    .update("binaryPath", `${ROOT}/bin/rbm-again`);
+  await until(() =>
+    calls()
+      .slice(count)
+      .some((c) => c[1] === "--version"),
+  );
+  await sleep(300);
+  check(
+    "with the check switched off, rbm is not asked",
+    dryRuns() === dry && offers().length === 2,
+    show(
+      calls()
+        .slice(count)
+        .filter((c) => c[1].startsWith("upgrade")),
+    ),
+  );
+  workspace.getConfiguration("rbm.upgrade").update("check", true);
+  delete process.env.RBM_FAKE_LATEST;
+  workspace.getConfiguration("rbm").update("binaryPath", `${ROOT}/bin/rbm`);
+  await until(() => context["rbm.installed"] === true);
 
   // An old rbm: no --json.
   workspace.getConfiguration("rbm").update("binaryPath", `${ROOT}/bin/rbm-old`);
